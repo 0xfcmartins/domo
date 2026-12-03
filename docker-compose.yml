@@ -1,0 +1,26 @@
+# Servidor de casa: Home Assistant (ponte para o SmartThings, Shelly, Wallbox, …) + Domo (dashboard do tablet)
+# Arrancar:  docker compose up -d
+# HA:   http://<IP-do-servidor>:8123   ·   Domo:  http://<IP-do-servidor>:3000
+services:
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:stable
+    container_name: homeassistant
+    network_mode: host          # descoberta de dispositivos na rede local (mDNS, Shelly, …)
+    restart: unless-stopped
+    environment:
+      - TZ=Europe/Lisbon
+    volumes:
+      - ./homeassistant:/config
+      - /etc/localtime:/etc/localtime:ro
+      - /run/dbus:/run/dbus:ro
+
+  domo:
+    build: .
+    container_name: domo
+    network_mode: host          # chega ao HA em http://localhost:8123
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./config:/app/config
+    depends_on:
+      - homeassistant

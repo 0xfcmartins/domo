@@ -11,6 +11,22 @@ node server.js          # Node >= 18, sem npm install
 # abrir http://<IP-do-Pi>:3000
 ```
 
+## Instalar no servidor de casa (Docker)
+
+Home Assistant (ponte para o SmartThings e restantes integrações) + Domo, no mesmo PC:
+
+```bash
+git clone https://github.com/0xfcmartins/domo.git && cd domo
+cp .env.example .env          # preencher HA_TOKEN depois de configurar o HA
+docker compose up -d
+```
+
+1. Abrir `http://<IP-do-servidor>:8123`, criar a conta do Home Assistant.
+2. Adicionar a integração **SmartThings** (pede uma vez um token pessoal de 24 h em
+   account.smartthings.com/tokens, que serve só para instalar a app OAuth na tua conta).
+3. No HA: perfil → Segurança → **Token de acesso de longa duração** → copiar para `HA_TOKEN` no `.env`.
+4. `docker compose up -d domo` e abrir o tablet em `http://<IP-do-servidor>:3000`.
+
 ## O que tem
 
 - **Maquete 3D procedural** a partir da planta T3XL|C (R/C, Piso 2, Piso 3) e das fotos da moradia

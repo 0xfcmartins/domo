@@ -14,3 +14,6 @@ node_modules/
 .DS_Store
 .vscode/
 .idea/
+
+# configuração do Home Assistant (tem segredos e base de dados)
+homeassistant/
