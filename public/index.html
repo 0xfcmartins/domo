@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#b9aea4" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Garden Prestige • Casa E</title>
+  <link rel="preload" href="./vendor/fonts/outfit-latin.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="modulepreload" href="./vendor/three/build/three.core.js" />
+  <link rel="modulepreload" href="./vendor/three/build/three.module.js" />
+  <link rel="stylesheet" href="./css/domus.css" />
+</head>
+<body>
+  <!-- Ícones (sprite SVG, traço 1.6) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5M5.5 9.8V20h13V9.8"/></symbol>
+      <symbol id="i-logo" viewBox="0 0 24 24"><path d="M4 12.5 11.3 5.2a1 1 0 0 1 1.4 0L20 12.5V19a1.5 1.5 0 0 1-1.5 1.5H14v-6l-2-2-2 2v6H5.5A1.5 1.5 0 0 1 4 19z" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></symbol>
+      <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2.5 4.5 13.5H12l-1 8 8.5-11H12z"/></symbol>
+      <symbol id="i-leaf" viewBox="0 0 24 24"><path d="M5 19c0-8 5-13 15-14-1 10-6 15-14 15M5 19l7-7"/></symbol>
+      <symbol id="i-thermo" viewBox="0 0 24 24"><path d="M10 13.5V5a2 2 0 1 1 4 0v8.5a4 4 0 1 1-4 0z"/></symbol>
+      <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 3.5s6 6.5 6 10.5a6 6 0 0 1-12 0c0-4 6-10.5 6-10.5z"/></symbol>
+      <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M8.5 14.5A6 6 0 1 1 15.5 14.5c-.8.7-1.5 1.6-1.5 2.5h-4c0-.9-.7-1.8-1.5-2.5z"/></symbol>
+      <symbol id="i-blind" viewBox="0 0 24 24"><path d="M4 4h16M5 4v13M19 4v13M5 8h14M5 12h14M5 16h14M12 17v3"/></symbol>
+      <symbol id="i-snow" viewBox="0 0 24 24"><path d="M12 2.5v19M4 7l16 10M20 7 4 17M9.5 4 12 6.5 14.5 4M9.5 20 12 17.5 14.5 20"/></symbol>
+      <symbol id="i-car" viewBox="0 0 24 24"><path d="M4 16v-3.5L6 8h12l2 4.5V16M4 16h16M4 16v2M20 16v2"/><circle cx="7.5" cy="13.2" r=".8"/><circle cx="16.5" cy="13.2" r=".8"/></symbol>
+      <symbol id="i-film" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 9.5h17M8 5l2 4.5M13 5l2 4.5"/></symbol>
+      <symbol id="i-sofa" viewBox="0 0 24 24"><path d="M5 11V8.5A2.5 2.5 0 0 1 7.5 6h9A2.5 2.5 0 0 1 19 8.5V11M3.5 12.5a1.5 1.5 0 0 1 3 0V14h11v-1.5a1.5 1.5 0 0 1 3 0V18h-17zM5.5 18v1.5M18.5 18v1.5"/></symbol>
+      <symbol id="i-tv" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="1.5"/><path d="M9 20h6"/></symbol>
+      <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3.5 9 4.5-9 4.5L3 8zM3 12l9 4.5 9-4.5M3 16l9 4.5 9-4.5"/></symbol>
+      <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8M6.6 6.6a7.5 7.5 0 1 0 10.8 0"/></symbol>
+      <symbol id="i-fan" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.6"/><path d="M12 10.4c-1-3.5.5-6.4 3-6.4 2 0 2.5 2.5 0 4.5M13.6 12c3.5-1 6.4.5 6.4 3 0 2-2.5 2.5-4.5 0M12 13.6c1 3.5-.5 6.4-3 6.4-2 0-2.5-2.5 0-4.5M10.4 12C6.9 13 4 11.5 4 9c0-2 2.5-2.5 4.5 0"/></symbol>
+      <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 21a6 6 0 0 0 6-6c0-4-3.5-6-4-10-2.5 2-4 4.5-4 7-1-.5-1.5-1.5-1.7-2.7C6.8 11 6 13 6 15a6 6 0 0 0 6 6z"/></symbol>
+      <symbol id="i-auto" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4h-4"/></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M7 17 17 7M9 7h8v8"/></symbol>
+      <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0"/><circle cx="12" cy="19.2" r=".9"/></symbol>
+      <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18.5h10.5a4 4 0 0 0 .4-8 5.5 5.5 0 0 0-10.6 1.2A3.4 3.4 0 0 0 7 18.5z"/></symbol>
+      <symbol id="i-partly" viewBox="0 0 24 24"><path d="M9 4.5v1.2M4.4 6.4l.9.9M2.8 11h1.2M8.6 15.3A3.8 3.8 0 1 1 13 9"/><path d="M10 20h8a3.2 3.2 0 0 0 .3-6.4 4.4 4.4 0 0 0-8.5 1A2.7 2.7 0 0 0 10 20z"/></symbol>
+      <symbol id="i-rain" viewBox="0 0 24 24"><path d="M7 15h10.5a3.6 3.6 0 0 0 .4-7.2 5 5 0 0 0-9.6 1.1A3 3 0 0 0 7 15zM8.5 18l-1 2.5M12.5 18l-1 2.5M16.5 18l-1 2.5"/></symbol>
+      <symbol id="i-storm" viewBox="0 0 24 24"><path d="M7 14h10.5a3.6 3.6 0 0 0 .4-7.2 5 5 0 0 0-9.6 1.1A3 3 0 0 0 7 14zM12.5 15.5l-2 3.5h3l-2 3.5"/></symbol>
+      <symbol id="i-fog" viewBox="0 0 24 24"><path d="M4 10h16M6 14h12M4 18h16M8 6h8"/></symbol>
+      <symbol id="i-snowflake" viewBox="0 0 24 24"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3M12 14.5v2.5"/></symbol>
+      <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6.5 8h11v3a5.5 5.5 0 0 1-11 0zM12 16.5V21"/></symbol>
+      <symbol id="i-cam" viewBox="0 0 24 24"><rect x="3" y="7" width="13" height="10" rx="2"/><path d="m16 11 5-3v8l-5-3"/></symbol>
+      <symbol id="i-paw" viewBox="0 0 24 24"><circle cx="7" cy="9" r="1.8"/><circle cx="11" cy="6" r="1.8"/><circle cx="15.5" cy="6.5" r="1.8"/><circle cx="18.5" cy="10.5" r="1.8"/><path d="M8.5 17.5c0-2.5 2-5 4.5-5s4 2.5 4 4.5-1.5 2.5-3 2.2c-1.5-.3-2-.3-3.2.1-1.3.4-2.3-.2-2.3-1.8z"/></symbol>
+      <symbol id="i-curtain" viewBox="0 0 24 24"><path d="M3 4h18M5 4c0 6 1 11 3 16M19 4c0 6-1 11-3 16M8 4c.5 5 1.5 10 3 16M16 4c-.5 5-1.5 10-3 16"/></symbol>
+      <symbol id="i-robot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3"/><path d="M12 3.5v3"/></symbol>
+      <symbol id="i-hub" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="9" rx="2.5"/><path d="M8 12.5h.01M12 12.5h.01M16 12.5h.01M9 8 7.5 5M15 8l1.5-3"/></symbol>
+      <symbol id="i-heat" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="3"/><path d="M12 16a2 2 0 0 0 2-2c0-1.5-2-3.5-2-3.5s-2 2-2 3.5a2 2 0 0 0 2 2zM10 6.5h4"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></symbol>
+    </defs>
+  </svg>
+
+  <div id="canvas-container"></div>
+  <div id="labels" aria-hidden="false"></div>
+
+  <!-- Barra de topo -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark"><svg><use href="#i-logo"/></svg></span>
+      <span class="brand-name">Garden Prestige</span>
+    </div>
+
+    <nav class="glass seg" aria-label="Piso">
+      <button class="floor-btn" data-floor="all"><svg><use href="#i-layers"/></svg>Casa</button>
+      <button class="floor-btn active" data-floor="1">R/C</button>
+      <button class="floor-btn" data-floor="2">Piso 2</button>
+      <button class="floor-btn" data-floor="3">Piso 3</button>
+    </nav>
+
+    <div class="glass pill eco-pill">
+      <span class="pill-ic"><svg><use href="#i-leaf"/></svg></span>
+      <span>Solar <strong id="solar-kw">3.45 kW</strong> · Casa <strong id="load-w">840 W</strong></span>
+    </div>
+
+    <div class="topbar-right">
+      <div class="glass pill wx-pill" id="wx-pill" hidden>
+        <span class="pill-ic wx"><svg><use href="#i-sun" id="wx-pill-ic"/></svg></span>
+        <span id="wx-pill-text">--°</span>
+      </div>
+      <button class="glass icon-btn" id="roof-toggle" onclick="toggleRoof()" title="Painéis solares">
+        <svg><use href="#i-sun"/></svg>
+      </button>
+      <div class="glass pill clock">
+        <span id="clock-time">--:--</span>
+        <span class="muted" id="clock-date"></span>
+      </div>
+      <span class="glass icon-btn status" id="conn-status" title="Ligação ao servidor local">
+        <svg><use href="#i-wifi"/></svg>
+      </span>
+    </div>
+  </header>
+
+  <!-- Coluna esquerda -->
+  <section class="left-col">
+    <div class="greeting">
+      <p id="greet-hello">Boa tarde,</p>
+      <h1>Casa E</h1>
+    </div>
+
+    <article class="energy-card">
+      <div class="card-head">
+        <span class="round-ic dark"><svg><use href="#i-bolt"/></svg></span>
+        <div>
+          <h3>Energia Hoje</h3>
+          <span class="chip lime"><svg><use href="#i-sun"/></svg>6,55 kWp solar</span>
+        </div>
+      </div>
+      <div class="energy-big"><span id="energy-kwh">12.4</span><small>kWh</small></div>
+      <svg class="step-chart" id="energy-chart" viewBox="0 0 260 96" preserveAspectRatio="none"></svg>
+      <div class="chart-axis"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
+      <div class="chart-note" id="energy-note">perfil de exemplo</div>
+    </article>
+
+    <article class="glass card comfort-card">
+      <div class="card-head">
+        <span class="round-ic"><svg><use href="#i-thermo"/></svg></span>
+        <h3>Clima &amp; Conforto</h3>
+      </div>
+      <div class="comfort-body">
+        <div class="ring">
+          <svg viewBox="0 0 120 120">
+            <circle class="ring-track" cx="60" cy="60" r="50"/>
+            <circle class="ring-fill" id="ring-fill" cx="60" cy="60" r="50" pathLength="100"/>
+          </svg>
+          <div class="ring-val">
+            <span id="indoor-temp">22.0°</span>
+            <small id="ring-target">Alvo 22.5°C</small>
+          </div>
+        </div>
+        <div class="modes" id="climate-modes">
+          <button data-mode="auto"><svg><use href="#i-auto"/></svg>Auto</button>
+          <button data-mode="frio"><svg><use href="#i-snow"/></svg>Frio</button>
+          <button data-mode="calor"><svg><use href="#i-flame"/></svg>Calor</button>
+          <button data-mode="eco"><svg><use href="#i-leaf"/></svg>Eco</button>
+        </div>
+      </div>
+      <div class="chip-row">
+        <span class="chip"><svg><use href="#i-drop"/></svg><span id="humidity">48% HR</span></span>
+      </div>
+    </article>
+  </section>
+
+  <!-- Coluna direita: divisão / piso ativo -->
+  <aside class="glass card right-col">
+    <div class="room-head">
+      <span class="round-ic"><svg><use href="#i-home"/></svg></span>
+      <div class="room-titles">
+        <h2 id="room-title">Piso 1 (R/C)</h2>
+        <span class="muted" id="room-sub">Hall, Sala Comum, WC & Garagem</span>
+      </div>
+    </div>
+    <div class="chip-row">
+      <span class="chip"><svg><use href="#i-thermo"/></svg><span id="chip-temp">22.0 °C</span></span>
+      <span class="chip"><svg><use href="#i-drop"/></svg><span id="chip-hum">48%</span></span>
+      <span class="chip"><svg><use href="#i-bulb"/></svg><span id="chip-on">0 ligados</span></span>
+    </div>
+
+    <div class="zone-card">
+      <div class="zone-top">
+        <span>Samsung WindFree · <span id="ac-zone-label">Sala</span></span>
+        <button class="icon-btn light" id="ac-power-btn" onclick="toggleActiveAC()" title="Ligar/desligar AC">
+          <svg><use href="#i-power"/></svg>
+        </button>
+      </div>
+      <div class="arc">
+        <svg viewBox="0 0 240 130" class="arc-svg">
+          <path class="arc-track" d="M 20 120 A 100 100 0 0 1 220 120"/>
+          <path class="arc-ticks" d="M 20 120 A 100 100 0 0 1 220 120" pathLength="100"/>
+          <path class="arc-fill" id="arc-fill" d="M 20 120 A 100 100 0 0 1 220 120" pathLength="100"/>
+        </svg>
+        <button class="arc-btn minus" onclick="changeTemp(-0.5)" aria-label="Baixar">−</button>
+        <button class="arc-btn plus" onclick="changeTemp(0.5)" aria-label="Subir">+</button>
+        <div class="arc-val"><span id="target-temp">22.5</span><small>°C</small></div>
+        <div class="arc-state" id="ac-state">Ligado · Auto</div>
+      </div>
+    </div>
+
+    <div class="section-title">
+      <span>Dispositivos</span>
+      <span class="muted" id="dev-count"></span>
+    </div>
+    <div class="cards-grid" id="devices-grid"></div>
+  </aside>
+
+  <!-- Cenas -->
+  <section class="glass card bottom-row">
+    <div class="card-head">
+      <span class="round-ic"><svg><use href="#i-layers"/></svg></span>
+      <h3>Cenas</h3>
+    </div>
+    <div class="scenes">
+      <button class="scene" onclick="runScene('em_casa')">
+        <span class="scene-ic"><svg><use href="#i-home"/></svg></span>
+        <span class="scene-name">Em casa</span>
+        <span class="scene-sub">Cena do SmartThings</span>
+        <span class="scene-go"><svg><use href="#i-arrow"/></svg></span>
+      </button>
+      <button class="scene" onclick="runScene('cinema_suite')">
+        <span class="scene-ic"><svg><use href="#i-film"/></svg></span>
+        <span class="scene-name">Cinema Suíte</span>
+        <span class="scene-sub">Cena do SmartThings</span>
+        <span class="scene-go"><svg><use href="#i-arrow"/></svg></span>
+      </button>
+      <button class="scene" onclick="runScene('sala')">
+        <span class="scene-ic"><svg><use href="#i-sofa"/></svg></span>
+        <span class="scene-name">Modo Sala</span>
+        <span class="scene-sub">Cena do SmartThings</span>
+        <span class="scene-go"><svg><use href="#i-arrow"/></svg></span>
+      </button>
+    </div>
+  </section>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/build/three.module.js",
+        "three/addons/": "./vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

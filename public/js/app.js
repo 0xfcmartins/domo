@@ -1,0 +1,1145 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { buildHouseScene } from './house-builder.js';
+
+// Estado local inicial (sincronizado automaticamente com /api/state se server.js estiver ativo)
+let state = {
+  climate: { targetTemp: 22.5, indoorTemp: 22.0, humidity: 48 },
+  energy: { todayKwh: 12.4, solarKw: 3.45, baseLoadW: 240 },
+  // Dispositivos reais do SmartThings (salas como na app) + "planeados" (ainda não instalados:
+  // só visuais, sem controlo). O servidor (/api/state) substitui isto quando está ligado.
+  devices: {
+    portao_garagem:  { name: 'Portão da Garagem',         room: 'Garagem',        floor: '1',    type: 'blind',   state: false, powerW: 0 },
+    wallbox_eqe:     { name: 'Wallbox Carregador EQE',    room: 'Garagem',        floor: '1',    type: 'charger', state: true,  powerW: 2070 },
+    camara_entrada:  { name: 'Câmara de Entrada',         room: 'Jardim',         floor: '1',    type: 'camera',  state: false, powerW: 0 },
+    porta_entrada:   { name: 'Porta de Entrada',          room: 'Sala de Entrada', floor: '1',   type: 'lock',    state: true,  powerW: 0 },
+    bomba_calor_aqs: { name: 'Bomba Calor AQS Ecoforest', room: 'Lavandaria',     floor: '2',    type: 'heater',  state: true,  powerW: 0, tempC: 53.5 },
+    camara_petcare:  { name: 'Câmara Pet Care',           room: 'Lavandaria',     floor: '2',    type: 'camera',  state: false, powerW: 0 },
+    petkit:          { name: 'Petkit Pura Max 2',         room: 'Lavandaria',     floor: '2',    type: 'switch',  state: true,  powerW: 0 },
+    cortina_sala:    { name: 'Living Room Curtain',       room: 'Sala / Cozinha', floor: '2',    type: 'curtain', state: true,  powerW: 0, offline: true },
+    roborock:        { name: 'Roborock Qrevo ProX',       room: 'Sala / Cozinha', floor: '2',    type: 'vacuum',  state: false, powerW: 0, offline: true },
+    smart_hub:       { name: 'Smart Home Hub',            room: 'Sala / Cozinha', floor: '2',    type: 'hub',     state: false, powerW: 0, offline: true },
+    cortina_suite:   { name: 'Suite Curtain',             room: 'Suite',          floor: '3',    type: 'curtain', state: true,  powerW: 0, offline: true },
+    led_painel_tv:   { name: 'Ambient Light TV',          room: 'Suite',          floor: '3',    type: 'light',   state: false, powerW: 0, offline: true },
+    solar_fv:        { name: 'Solar Fotovoltaico',        room: 'Telhado',        floor: 'roof', type: 'solar',   state: true,  powerW: 0, genW: 5005 },
+
+    luz_sala_rc:    { name: 'Luz Sala Comum',    floor: '1', type: 'light', state: true,  powerW: 28, planned: true },
+    luz_wc_rc:      { name: 'Luz WC R/C',        floor: '1', type: 'light', state: true,  powerW: 14, planned: true },
+    estore_rc:      { name: 'Estore R/C 3,20m',  floor: '1', type: 'blind', state: true,  powerW: 0,  planned: true },
+    luz_lavandaria: { name: 'Luz Lavandaria',    floor: '2', type: 'light', state: true,  powerW: 16, planned: true },
+    sanca_sala:     { name: 'Sanca LED Sala',    floor: '2', type: 'light', state: true,  powerW: 36, planned: true },
+    candeeiro_ilha: { name: 'Candeeiro Ilha',    floor: '2', type: 'light', state: true,  powerW: 42, planned: true },
+    estore_sala:    { name: 'Estores Sala (2)',  floor: '2', type: 'blind', state: true,  powerW: 0,  planned: true },
+    estore_cozinha: { name: 'Estore Cozinha',    floor: '2', type: 'blind', state: true,  powerW: 0,  planned: true },
+    estore_lavandaria: { name: 'Estore Lavandaria', floor: '2', type: 'blind', state: true, powerW: 0, planned: true },
+    ac_sala:        { name: 'AC WindFree Sala',  floor: '2', type: 'ac',    state: false, powerW: 0,  planned: true },
+    luz_suite:      { name: 'Teto Suíte',        floor: '3', type: 'light', state: false, powerW: 0,  planned: true },
+    estore_suite:   { name: 'Estores Suíte (2)', floor: '3', type: 'blind', state: true,  powerW: 0,  planned: true },
+    estore_q1:      { name: 'Estore Quarto Esq', floor: '3', type: 'blind', state: true,  powerW: 0,  planned: true },
+    estore_q2:      { name: 'Estore Quarto Dir', floor: '3', type: 'blind', state: true,  powerW: 0,  planned: true },
+    ac_suite:       { name: 'AC WindFree Suíte', floor: '3', type: 'ac',    state: false, powerW: 0,  planned: true }
+  }
+};
+
+let activeFloor = '1';
+let showRoof = false;
+let backendOnline = false;
+
+// Setup Three.js
+const container = document.getElementById('canvas-container');
+const scene = new THREE.Scene();
+
+// ---------------------------------------------------------------------------
+// Perfil de qualidade: tablets/ecrãs táteis usam definições mais leves (?quality=high|low força)
+// ---------------------------------------------------------------------------
+const qs = new URLSearchParams(window.location.search);
+const isTouch = window.matchMedia('(pointer: coarse)').matches;
+const LOW = qs.get('quality') === 'low' || (qs.get('quality') !== 'high' && (isTouch || (navigator.hardwareConcurrency || 8) <= 4));
+document.body.classList.toggle('low-power', LOW);
+
+const camera = new THREE.PerspectiveCamera(36, window.innerWidth / window.innerHeight, 0.1, 150);
+camera.position.set(-13.8, 13.8, 15.8);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+renderer.setSize(window.innerWidth, window.innerHeight);
+// Resolução adaptativa: nítida em repouso, mais leve enquanto a câmara/estores se mexem
+const DPR_FULL = Math.min(window.devicePixelRatio, LOW ? 1.5 : 2);
+const DPR_MOVE = Math.min(DPR_FULL, LOW ? 1.0 : 1.5);
+let currentDPR = DPR_FULL;
+renderer.setPixelRatio(DPR_FULL);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = LOW ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false;           // sombras estáticas: só recalculadas quando algo muda
+renderer.toneMapping = THREE.NeutralToneMapping;  // cores fiéis (branco/oliva/madeira) sem o tom laranja do ACES
+renderer.toneMappingExposure = 1.05;
+container.appendChild(renderer.domElement);
+
+const pmremGenerator = new THREE.PMREMGenerator(renderer);
+scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.55;
+pmremGenerator.dispose();
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.09;
+controls.target.set(0, 1.1, 0.4);
+controls.maxPolarAngle = Math.PI / 2.08;
+controls.minDistance = 4;
+controls.maxDistance = 70;
+controls.screenSpacePanning = true;
+controls.rotateSpeed = isTouch ? 0.7 : 1.0;
+controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+
+// Luz: céu/solo + sol (sul/nascente) com sombra a cobrir a moradia inteira e o jardim
+const hemiLight = new THREE.HemisphereLight(0xf6f1ea, 0x6b5f55, 0.65);
+scene.add(hemiLight);
+const sunLight = new THREE.DirectionalLight(0xfff1dc, 2.1);
+sunLight.position.set(13, 21, 13);   // sul/nascente: sombras caem para o lado visível da câmara
+sunLight.target.position.set(0, 3, 2.5);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.set(2048, 2048);   // estáticas: o tamanho só pesa quando são recalculadas
+Object.assign(sunLight.shadow.camera, { left: -13, right: 13, top: 15, bottom: -15, near: 4, far: 60 });
+sunLight.shadow.camera.updateProjectionMatrix();
+sunLight.shadow.bias = -0.0005;
+sunLight.shadow.normalBias = 0.025;
+sunLight.shadow.radius = 3;
+scene.add(sunLight, sunLight.target);
+
+// Base da maquete (plinto) — dá chão e recebe sombras
+const plinth = new THREE.Mesh(
+  new THREE.BoxGeometry(11, 0.36, 26),
+  new THREE.MeshStandardMaterial({ color: 0xa69a8f, roughness: 0.95 })
+);
+plinth.position.set(0, -0.19, 2.6);
+plinth.receiveShadow = true;
+scene.add(plinth);
+const plinthEdge = new THREE.Mesh(
+  new THREE.BoxGeometry(11.04, 0.02, 26.04),
+  new THREE.MeshStandardMaterial({ color: 0xc7bcb1, roughness: 0.7 })
+);
+plinthEdge.position.set(0, -0.005, 2.6);
+plinthEdge.receiveShadow = true;
+scene.add(plinthEdge);
+
+const {
+  floorGroups,
+  roofGroup,
+  roofSlab,
+  exteriors,
+  interactiveMeshes,
+  sceneObjects,
+  loadCustomFloorModel
+} = (window.__tBuild0 = performance.now(), buildHouseScene(scene, { anisotropy: Math.min(LOW ? 4 : 8, renderer.capabilities.getMaxAnisotropy()) }));
+window.__tBuild1 = performance.now();
+
+// Expõe helper global para carregar modelos GLB do Blender/SketchUp quando adicionados a public/models/
+window.loadCustomFloorModel = loadCustomFloorModel;
+
+// ---------------------------------------------------------------------------
+// Câmara: vistas por piso + voo suave até ao dispositivo acionado
+// ---------------------------------------------------------------------------
+const VIEWS = {
+  1:   { pos: [-13.8, 13.8, 15.8], target: [0, 1.1, 0.4] },
+  2:   { pos: [-13.8, 13.8, 15.8], target: [0, 1.1, 0.4] },
+  3:   { pos: [-13.8, 13.8, 15.8], target: [0, 1.1, 0.4] },
+  all: { pos: [-22.0, 15.5, 20.5], target: [0, 4.4, 0.6] }
+};
+let fly = null;
+let controlsActive = false;
+controls.addEventListener('start', () => { fly = null; controlsActive = true; });
+controls.addEventListener('end', () => { controlsActive = false; });
+
+// Render a pedido: o tablet só desenha quando algo muda (poupa bateria/CPU e evita aquecer)
+let renderFrames = 2;
+let shadowsDirty = true;
+function requestRender(frames = 2) { renderFrames = Math.max(renderFrames, frames); }
+function invalidateShadows() { shadowsDirty = true; requestRender(); }
+controls.addEventListener('change', () => requestRender());
+window.addEventListener('resize', () => requestRender());
+
+// Enquadramento consciente da UI: o centro da vista foge ao painel (lateral em paisagem,
+// folha inferior em retrato) e em retrato a câmara afasta-se para a maquete caber na largura.
+function isPortrait() { return window.innerHeight > window.innerWidth; }
+
+// Área livre para a maquete (entre barra de topo, colunas e cartão de cenas)
+let freeRect = { l: 0, t: 0, r: window.innerWidth, b: window.innerHeight };
+function computeFreeRect() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  const box = sel => document.querySelector(sel)?.getBoundingClientRect();
+  const top = box('.topbar');
+  const left = box('.left-col');
+  const right = box('.right-col');
+  const bottom = box('.bottom-row');
+  if (document.body.classList.contains('ambient')) return { l: 0, t: h * 0.04, r: w, b: h * 0.78 };
+  const r = { l: 0, t: top ? top.bottom : 0, r: w, b: bottom ? bottom.top + 30 : h };
+  if (!isPortrait()) {
+    if (left) r.l = left.right;
+    if (right) r.r = right.left;
+  }
+  return r;
+}
+// Afasta a câmara quando a área livre é pequena (referência: 1275×1000 livres = escala 1)
+function framingScale() {
+  const h = window.innerHeight;
+  const fw = Math.max(200, freeRect.r - freeRect.l);
+  const fh = Math.max(200, freeRect.b - freeRect.t);
+  return THREE.MathUtils.clamp(Math.max(1, 1.08 * h / fw, 0.88 * h / fh), 1, 2.3);
+}
+function updateFraming() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  freeRect = computeFreeRect();
+  const cx = (freeRect.l + freeRect.r) / 2;
+  const cy = (freeRect.t + freeRect.b) / 2;
+  camera.aspect = w / h;
+  camera.setViewOffset(w, h, w / 2 - cx, h / 2 - cy, w, h);
+  camera.updateProjectionMatrix();
+}
+
+function flyTo(pos, target, instant = false) {
+  const t = target.isVector3 ? target.clone() : new THREE.Vector3(...target);
+  const off = (pos.isVector3 ? pos.clone() : new THREE.Vector3(...pos)).sub(t).multiplyScalar(framingScale());
+  off.setLength(THREE.MathUtils.clamp(off.length(), controls.minDistance + 0.1, controls.maxDistance - 0.5));
+  const p = off.add(t);
+  if (instant) {
+    camera.position.copy(p);
+    controls.target.copy(t);
+    fly = null;
+  } else {
+    fly = { pos: p, target: t, frames: 0 };
+  }
+  requestRender();
+}
+
+let flashHelper = null;
+function flash(mesh) {
+  if (flashHelper) scene.remove(flashHelper);
+  flashHelper = new THREE.BoxHelper(mesh, 0x38bdf8);
+  scene.add(flashHelper);
+  const h = flashHelper;
+  setTimeout(() => { if (flashHelper === h) { scene.remove(h); flashHelper = null; requestRender(); } }, 1800);
+  requestRender();
+}
+
+// Leva o 3D ao piso do dispositivo e aproxima a câmara para mostrar o evento
+function focusDevice(key) {
+  const dev = state.devices[key];
+  const obj = sceneObjects[key];
+  if (!dev || !obj) return;
+  const devFloor = ['1', '2', '3'].includes(dev.floor) ? dev.floor : 'all';
+  if (activeFloor !== devFloor) selectFloor(devFloor, { fly: false });
+  scene.updateMatrixWorld(true);
+  const p = new THREE.Vector3();
+  obj.mesh.getWorldPosition(p);
+  const fg = floorGroups[Number(dev.floor)];
+  if (fg && devFloor !== 'all') p.y += floorFinalY(Number(dev.floor)) - fg.position.y;   // posição final (o piso pode estar a animar)
+  if (dev.type === 'blind') p.y = Math.max(p.y, 0.9);
+  const off = new THREE.Vector3(p.x < -2 ? 4.2 : -4.2, 4.8, p.z < -4 ? -5.4 : 5.4);
+  if (dev.type === 'blind') off.set(-3.2, 3.6, p.z < 0 ? -6.0 : 6.0);   // estores/portão: vistos de fora
+  flyTo(p.clone().add(off), p);
+  flash(obj.mesh);
+}
+
+function focusPoint(floor, target, offset) {
+  if (activeFloor !== floor) selectFloor(floor, { fly: false });
+  const t = new THREE.Vector3(...target);
+  flyTo(t.clone().add(new THREE.Vector3(...offset)), t);
+}
+
+async function syncBackend() {
+  if (window.location.protocol === 'file:') return;
+  try {
+    const res = await fetch('/api/state');
+    if (!res.ok) return;
+    const remote = await res.json();
+    state = remote;
+    backendOnline = true;
+    updateAll();
+
+    const ev = new EventSource('/api/events');
+    ev.onmessage = (msg) => {
+      state = JSON.parse(msg.data);
+      updateAll();
+    };
+  } catch {
+    backendOnline = false;
+  }
+}
+
+const READONLY = new Set(['camera', 'hub', 'solar']);
+function canControl(dev) { return dev && !dev.offline && !dev.planned && !READONLY.has(dev.type); }
+
+async function toggleDevice(key) {
+  const dev = state.devices[key];
+  if (!canControl(dev)) return;
+
+  dev.state = !dev.state;
+  if (dev.type === 'light') dev.powerW = dev.state ? 24 : 0;
+  if (dev.type === 'ac') dev.powerW = dev.state ? 580 : 0;
+  updateAll();
+
+  if (backendOnline) {
+    fetch(`/api/device/${key}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ state: dev.state })
+    }).catch(() => {});
+  }
+}
+
+window.changeTemp = (delta) => {
+  state.climate.targetTemp = Math.min(30, Math.max(16, state.climate.targetTemp + delta));
+  updateAll();
+
+  if (backendOnline) {
+    fetch('/api/climate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetTemp: state.climate.targetTemp })
+    }).catch(() => {});
+  }
+};
+
+// Modos de climatização (guardados no servidor em climate.mode)
+document.querySelectorAll('#climate-modes button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    state.climate.mode = btn.dataset.mode;
+    updateAll();
+    if (backendOnline) {
+      fetch('/api/climate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: state.climate.mode })
+      }).catch(() => {});
+    }
+  });
+});
+
+// Relógio + saudação (só DOM; não força render 3D)
+function updateClock() {
+  const now = new Date();
+  const hh = now.getHours();
+  document.getElementById('clock-time').textContent = now.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+  document.getElementById('clock-date').textContent = now.toLocaleDateString('pt-PT', { weekday: 'short', day: 'numeric', month: 'short' });
+  document.getElementById('greet-hello').textContent = hh < 6 ? 'Boa noite,' : hh < 13 ? 'Bom dia,' : hh < 20 ? 'Boa tarde,' : 'Boa noite,';
+}
+updateClock();
+setInterval(updateClock, 30000);
+
+window.toggleActiveAC = () => {
+  const key = activeFloor === '3' ? 'ac_suite' : 'ac_sala';
+  toggleDevice(key);
+  focusDevice(key);
+};
+
+window.toggleRoof = () => {
+  showRoof = !showRoof;
+  document.getElementById('roof-toggle').classList.toggle('active', showRoof);
+  roofGroup.visible = showRoof;
+  invalidateShadows();
+  if (showRoof && activeFloor !== 'all') selectFloor('all');
+};
+
+window.runScene = (sceneName) => {
+  if (sceneName === 'em_casa') {
+    selectFloor('all');
+    ['estore_rc', 'estore_sala', 'estore_cozinha', 'estore_lavandaria', 'estore_suite', 'estore_q1', 'estore_q2', 'sanca_sala', 'candeeiro_ilha'].forEach(k => {
+      if (!state.devices[k].state) toggleDevice(k);
+    });
+  } else if (sceneName === 'cinema_suite') {
+    selectFloor('3');
+    if (state.devices.estore_suite.state) toggleDevice('estore_suite');
+    if (state.devices.luz_suite.state) toggleDevice('luz_suite');
+    if (!state.devices.led_painel_tv.state) toggleDevice('led_painel_tv');
+    if (!state.devices.ac_suite.state) toggleDevice('ac_suite');
+    focusPoint('3', [-0.4, 0.6, 5.0], [-1.5, 6.5, 7.5]);
+  } else if (sceneName === 'sala') {
+    focusPoint('2', [0.9, 0.6, 4.6], [-4.0, 6.0, 7.5]);
+    if (!state.devices.sanca_sala.state) toggleDevice('sanca_sala');
+    if (!state.devices.candeeiro_ilha.state) toggleDevice('candeeiro_ilha');
+    if (!state.devices.estore_sala.state) toggleDevice('estore_sala');
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Transições animadas entre pisos: os de cima levantam e saem, os de baixo descem,
+// o novo piso cai suavemente para o lugar. Na vista "Casa" os pisos empilham-se em cascata.
+// ---------------------------------------------------------------------------
+const FLOOR_Y_ALL = { 1: 0, 2: 3.1, 3: 6.2 };
+let floorAnim = null;
+function floorFinalY(p) { return activeFloor === 'all' ? FLOOR_Y_ALL[p] : 0; }
+// Regra: nada desce abaixo do chão. Descer de piso = os de cima levantam e revelam o de baixo;
+// subir de piso = o novo cai de cima; "Casa" = o piso atual sobe para a pilha e os de cima caem.
+function startFloorAnim(mode, instant) {
+  const visibleNow = [1, 2, 3].filter(p => floorGroups[p].visible);
+  const prev = visibleNow.length > 1 ? 'all' : String(visibleNow[0] ?? mode);
+  const tracks = [];
+  const add = (p, fromY, toY, endVisible, delay = 0) => {
+    const g = floorGroups[p];
+    if (endVisible || fromY !== toY) g.visible = true;
+    g.position.y = fromY;
+    tracks.push({ g, fromY, toY, endVisible, delay });
+  };
+  [1, 2, 3].forEach((p, i) => {
+    const g = floorGroups[p];
+    const y = g.position.y;
+    if (mode === 'all') {
+      const toY = FLOOR_Y_ALL[p];
+      if (prev === 'all') add(p, y, toY, true);
+      else if (p === Number(prev)) add(p, y, toY, true);                 // o piso atual sobe para a pilha
+      else if (p < Number(prev)) add(p, toY, toY, true);                  // os de baixo já estão no lugar
+      else add(p, toY + 5 + i * 1.2, toY, true, (p - Number(prev)) * 110); // os de cima caem em cascata
+      return;
+    }
+    const m = Number(mode);
+    if (prev === 'all') {
+      if (p === m) add(p, y, 0, true);                                    // desce até ao chão (os de baixo já sumiram)
+      else if (p < m) { g.visible = false; }
+      else add(p, y, y + 8, false);                                       // os de cima levantam e saem
+    } else {
+      const a = Number(prev);
+      if (p === m && m > a) add(p, 3.5, 0, true);                         // subir: o novo cai de cima
+      else if (p === m) add(p, 0, 0, true);                               // descer: já está no lugar, é revelado
+      else if (p === a && m < a) add(p, y, y + 8, false);                 // descer: o atual levanta e sai
+      else g.visible = false;
+    }
+  });
+  roofSlab.visible = false;
+  floorAnim = { tracks, t0: performance.now(), dur: 650, mode };
+  if (instant) finishFloorAnim();
+}
+function syncRoofToFloor3() {
+  const dy = floorGroups[3].position.y - FLOOR_Y_ALL[3];
+  roofSlab.position.y = dy;
+  roofGroup.position.y = dy;
+}
+function finishFloorAnim() {
+  floorAnim.tracks.forEach(tr => { tr.g.position.y = tr.toY; tr.g.visible = tr.endVisible; });
+  roofSlab.visible = floorAnim.mode === 'all';
+  syncRoofToFloor3();
+  floorAnim = null;
+  invalidateShadows();
+}
+// Depuração: ?from=1&to=all&animt=0.4 congela a transição a 40% (para screenshots)
+const ANIM_FREEZE = qs.get('animt') !== null ? Number(qs.get('animt')) : null;
+function stepFloorAnim(now) {
+  if (ANIM_FREEZE !== null) now = floorAnim.t0 + ANIM_FREEZE * (floorAnim.dur + 220);
+  const ease = x => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+  let done = true;
+  floorAnim.tracks.forEach(tr => {
+    const k = THREE.MathUtils.clamp((now - floorAnim.t0 - tr.delay) / floorAnim.dur, 0, 1);
+    if (k < 1) done = false;
+    tr.g.position.y = tr.fromY + (tr.toY - tr.fromY) * ease(k);
+  });
+  if (floorAnim.mode === 'all') { roofSlab.visible = true; syncRoofToFloor3(); }
+  if (done && ANIM_FREEZE === null) finishFloorAnim();
+  else invalidateShadows();
+}
+
+function selectFloor(mode, { fly: doFly = true, instant = false } = {}) {
+  activeFloor = mode;
+  document.querySelectorAll('.floor-btn').forEach(b => b.classList.toggle('active', b.dataset.floor === mode));
+
+  const titles = {
+    all: ['Casa completa', '3 pisos · 255,9 m² · jardim 35 m²'],
+    1: ['Piso 1 · R/C', 'Hall, Sala Comum, WC & Garagem'],
+    2: ['Piso 2', 'Sala, Cozinha, IS & Lavandaria'],
+    3: ['Piso 3', 'Suíte, Quarto de Vestir, 2 IS & 2 Quartos']
+  };
+  document.getElementById('room-title').textContent = titles[mode][0];
+  document.getElementById('room-sub').textContent = titles[mode][1];
+  document.getElementById('ac-zone-label').textContent = mode === '3' ? 'Suíte' : 'Sala';
+
+  // Vista "Todos": casa completa (paredes à altura real, cobertura, empena poente semitransparente)
+  [1, 2, 3].forEach(p => {
+    exteriors[p].cut.visible = mode !== 'all';
+    exteriors[p].full.visible = mode === 'all';
+  });
+
+  if (mode !== 'all') {
+    showRoof = false;
+    roofGroup.visible = false;
+    document.getElementById('roof-toggle').classList.remove('active');
+  }
+  startFloorAnim(mode, instant || qs.get('anim') === '0');
+  if (doFly || instant) flyTo(VIEWS[mode].pos, VIEWS[mode].target, instant);
+  invalidateShadows();
+  updateAll();
+}
+
+document.querySelectorAll('.floor-btn').forEach(btn => {
+  btn.addEventListener('click', () => selectFloor(btn.dataset.floor));
+});
+
+const ICONS = {
+  light: 'i-bulb', blind: 'i-blind', ac: 'i-snow', charger: 'i-plug', camera: 'i-cam', lock: 'i-lock',
+  heater: 'i-heat', switch: 'i-paw', curtain: 'i-curtain', vacuum: 'i-robot', hub: 'i-hub', solar: 'i-sun'
+};
+function deviceIcon(key, d) {
+  if (key === 'portao_garagem') return 'i-car';
+  if (key === 'led_painel_tv') return 'i-tv';
+  return ICONS[d.type] || 'i-bulb';
+}
+const kw = w => `${(w / 1000).toFixed(2).replace('.', ',')} kW`;
+function deviceMeta(d) {
+  if (d.offline) return 'Offline';
+  switch (d.type) {
+    case 'blind': return d.state ? 'Aberto' : 'Fechado';
+    case 'charger': return d.state ? `A carregar · ${kw(d.powerW)}` : 'Parado';
+    case 'camera': return d.state ? 'Movimento detetado' : 'Nenhum movimento';
+    case 'lock': return d.state ? 'Bloqueada' : 'Desbloqueada';
+    case 'heater': return `${(d.tempC ?? 0).toFixed(1).replace('.', ',')} °C · ${d.state ? 'Ligada' : 'Desligada'}`;
+    case 'curtain': return d.state ? 'Aberta' : 'Fechada';
+    case 'vacuum': return d.state ? 'A aspirar' : 'Na base';
+    case 'hub': return 'Online';
+    case 'solar': return `A produzir · ${kw(d.genW ?? 0)}`;
+    case 'switch': return d.state ? 'Ligado' : 'Desligado';
+    default: return d.state ? `${d.powerW} W` : 'Desligado';
+  }
+}
+function deviceTile(key, d) {
+  const tile = document.createElement('button');
+  const ctl = canControl(d);
+  tile.className = `dev-tile t-${d.type} ${d.state && !d.offline ? 'active' : ''} ${d.offline ? 'offline' : ''} ${d.planned ? 'planned' : ''}`;
+  tile.innerHTML = `
+    <div class="dev-top">
+      <span class="dev-ic"><svg><use href="#${deviceIcon(key, d)}"/></svg></span>
+      ${ctl ? '<span class="toggle"></span>' : d.planned ? '<span class="dev-badge">Planeado</span>' : READONLY.has(d.type) && !d.offline ? '<span class="dev-badge ok">Sensor</span>' : ''}
+    </div>
+    <div>
+      <div class="dev-name">${d.name}</div>
+      <div class="dev-meta">${d.room && activeFloor === 'all' ? `${d.room} · ` : ''}${deviceMeta(d)}</div>
+    </div>`;
+  tile.onclick = () => {
+    if (ctl) toggleDevice(key);
+    focusDevice(key);
+  };
+  return tile;
+}
+
+// Perfil horário (24 valores kWh). Usa state.energy.history quando o servidor o fornecer.
+const SAMPLE_PROFILE = [0.25, 0.2, 0.18, 0.18, 0.2, 0.3, 0.55, 0.7, 0.45, 0.35, 0.3, 0.4, 0.62, 0.5, 0.35, 0.3, 0.4, 0.6, 0.85, 0.95, 0.8, 0.6, 0.45, 0.3];
+function drawEnergyChart() {
+  const svg = document.getElementById('energy-chart');
+  const hist = Array.isArray(state.energy?.history) && state.energy.history.length === 24 ? state.energy.history : null;
+  const data = hist || SAMPLE_PROFILE;
+  document.getElementById('energy-note').textContent = hist ? '' : 'perfil de exemplo';
+  // Agrega em 8 blocos de 3 h → degraus
+  const blocks = [];
+  for (let i = 0; i < 24; i += 3) blocks.push(data[i] + data[i + 1] + data[i + 2]);
+  const max = Math.max(...blocks) || 1;
+  const W = 260, H = 96, bw = W / blocks.length;
+  const y = v => H - 8 - (v / max) * (H - 22);
+  let d = `M 0 ${y(blocks[0]).toFixed(1)}`;
+  blocks.forEach((v, i) => { d += ` H ${(i * bw).toFixed(1)} V ${y(v).toFixed(1)} H ${((i + 1) * bw).toFixed(1)}`; });
+  const avg = blocks.reduce((a, b) => a + b, 0) / blocks.length;
+  const peaks = blocks.map((v, i) => ({ v, i })).filter(o => o.v >= avg * 1.15);
+  const nowBlock = Math.min(7, Math.floor(new Date().getHours() / 3));
+  svg.innerHTML = `
+    <defs>
+      <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+        <rect width="6" height="6" fill="rgba(191,229,154,0.10)"/><line x1="0" y1="0" x2="0" y2="6" stroke="#bfe59a" stroke-width="2.2"/>
+      </pattern>
+      <linearGradient id="hatchFade" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#fff" stop-opacity="1"/><stop offset="1" stop-color="#fff" stop-opacity="0.15"/>
+      </linearGradient>
+      <mask id="fade"><rect width="${W}" height="${H}" fill="url(#hatchFade)"/></mask>
+    </defs>
+    ${peaks.map(o => `<rect x="${(o.i * bw + 3).toFixed(1)}" y="${y(o.v).toFixed(1)}" width="${(bw - 6).toFixed(1)}" height="${(H - y(o.v)).toFixed(1)}" fill="url(#hatch)" mask="url(#fade)" rx="3"/>`).join('')}
+    <path d="${d}" stroke="rgba(255,255,255,0.55)" stroke-width="1.2" fill="none" stroke-dasharray="3 3"/>
+    ${blocks.map((v, i) => `<circle cx="${((i + 0.5) * bw).toFixed(1)}" cy="${y(v).toFixed(1)}" r="2.6" fill="${i === nowBlock ? '#bfe59a' : 'rgba(255,255,255,0.85)'}"/>`).join('')}
+    ${peaks.map(o => `<line x1="${(o.i * bw + 3).toFixed(1)}" x2="${((o.i + 1) * bw - 3).toFixed(1)}" y1="${y(o.v).toFixed(1)}" y2="${y(o.v).toFixed(1)}" stroke="#bfe59a" stroke-width="2"/>`).join('')}
+  `;
+}
+
+function updateAll() {
+  const c = state.climate;
+  document.getElementById('target-temp').textContent = c.targetTemp.toFixed(1);
+
+  ['luz_sala_rc', 'luz_wc_rc', 'luz_lavandaria', 'candeeiro_ilha', 'sanca_sala', 'led_painel_tv', 'luz_suite'].forEach(k => {
+    if (!state.devices[k] || !sceneObjects[k] || !sceneObjects[k].light) return;
+    const on = state.devices[k].state;
+    const o = sceneObjects[k];
+    o.light.intensity = on ? o.baseIntensity * (1 + 0.8 * nightFactor) : 0;
+    // modo leve + vista "Casa": sem luzes pontuais (o brilho fica a cargo do emissivo + auréolas)
+    o.light.visible = !(LOW && activeFloor === 'all');
+    o.mesh.material.emissiveIntensity = on ? 1.8 : 0.08;
+    if (o.glow) o.glow.material.opacity = on ? 0.35 + 0.5 * nightFactor : 0;
+  });
+
+  ['ac_sala', 'ac_suite'].forEach(k => {
+    if (!state.devices[k] || !sceneObjects[k]) return;
+    const on = state.devices[k].state;
+    sceneObjects[k].mesh.material.emissive.setHex(on ? 0x38bdf8 : 0x000000);
+    sceneObjects[k].mesh.material.emissiveIntensity = on ? 0.85 : 0;
+  });
+
+  // Clima: arco do AC do piso ativo + anel de conforto
+  const acKey = activeFloor === '3' ? 'ac_suite' : 'ac_sala';
+  const acOn = !!state.devices[acKey]?.state;
+  const mode = c.mode || 'auto';
+  const modeName = { auto: 'Auto', frio: 'Frio', calor: 'Calor', eco: 'Eco' }[mode];
+  document.getElementById('ac-power-btn').classList.toggle('off', !acOn);
+  const acPlanned = !!state.devices[acKey]?.planned;
+  document.getElementById('ac-power-btn').disabled = acPlanned;
+  document.getElementById('ac-state').textContent = acPlanned ? 'AC planeado · ainda não instalado' : acOn ? `Ligado · ${modeName}` : 'Desligado';
+  const arc = document.querySelector('.arc');
+  arc.classList.toggle('off', !acOn);
+  const pos = (c.targetTemp - 16) / 14 * 100;          // 16–30 °C ao longo do arco
+  const seg = 22;
+  const start = THREE.MathUtils.clamp(pos - seg / 2, 0, 100 - seg);
+  const arcFill = document.getElementById('arc-fill');
+  arcFill.style.strokeDasharray = `${seg} 100`;
+  arcFill.style.strokeDashoffset = `${-start}`;
+  document.getElementById('ring-fill').style.strokeDasharray = `${THREE.MathUtils.clamp((c.indoorTemp - 10) / 20 * 100, 2, 100)} 100`;
+  document.getElementById('indoor-temp').textContent = `${(c.indoorTemp ?? 22).toFixed(1)}°`;
+  document.getElementById('ring-target').textContent = `Alvo ${c.targetTemp.toFixed(1)} °C`;
+  document.getElementById('humidity').textContent = `${c.humidity}% HR`;
+  document.getElementById('chip-temp').textContent = `${(c.indoorTemp ?? 22).toFixed(1)} °C`;
+  document.getElementById('chip-hum').textContent = `${c.humidity}%`;
+  document.querySelectorAll('#climate-modes button').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+
+  // Energia
+  const e = state.energy;
+  document.getElementById('energy-kwh').textContent = (e.todayKwh ?? 0).toFixed(1);
+  document.getElementById('solar-kw').textContent = `${(e.solarKw ?? 0).toFixed(2)} kW`;
+  drawEnergyChart();
+
+  // Dispositivos do piso ativo: reais primeiro, "planeados" numa secção à parte
+  const grid = document.getElementById('devices-grid');
+  grid.innerHTML = '';
+  const devs = Object.entries(state.devices);
+  const solar = state.devices.solar_fv;
+  if (solar) e.solarKw = (solar.genW ?? 0) / 1000;
+  let loadW = e.baseLoadW || 240;
+  devs.forEach(([, d]) => { if (!d.planned) loadW += d.powerW || 0; });
+  const onFloor = ([, d]) => activeFloor === 'all' || d.floor === activeFloor;
+  const real = devs.filter(([, d]) => !d.planned).filter(onFloor);
+  const planned = devs.filter(([, d]) => d.planned).filter(onFloor);
+  const shown = real.length;
+  const onCount = real.filter(([, d]) => d.state && !d.offline && !READONLY.has(d.type)).length;
+  real.forEach(([key, d]) => grid.appendChild(deviceTile(key, d)));
+  if (planned.length) {
+    const h = document.createElement('div');
+    h.className = 'grid-sep';
+    h.innerHTML = `<span>Planeados</span><span class="muted">${planned.length} · ainda não instalados</span>`;
+    grid.appendChild(h);
+    planned.forEach(([key, d]) => grid.appendChild(deviceTile(key, d)));
+  }
+  document.getElementById('dev-count').textContent = `${shown}`;
+  document.getElementById('chip-on').textContent = `${onCount} ativo${onCount === 1 ? '' : 's'}`;
+  document.getElementById('load-w').textContent = `${loadW} W`;
+  document.getElementById('solar-kw').textContent = `${(e.solarKw ?? 0).toFixed(2)} kW`;
+  document.getElementById('conn-status').classList.toggle('offline', !backendOnline);
+  updateLabelContent();
+  requestRender();
+}
+
+// ---------------------------------------------------------------------------
+// Etiquetas flutuantes presas ao 3D (posição atualizada só quando há render)
+// ---------------------------------------------------------------------------
+const LABELS = [
+  { id: 'solar', key: 'solar_fv', floors: ['all'], icon: 'i-sun', dy: 0.2, text: d => `<b>Solar</b><span>${kw(d.genW ?? 0)}</span>`, on: d => (d.genW ?? 0) > 0 },
+  { id: 'portao', key: 'portao_garagem', floors: ['all', '1'], icon: 'i-car', text: d => `<b>Portão</b><span>${d.state ? 'Aberto' : 'Fechado'}</span>` },
+  { id: 'wallbox', key: 'wallbox_eqe', floors: ['1'], icon: 'i-plug', text: d => `<b>Wallbox</b><span>${d.state ? kw(d.powerW) : 'Parado'}</span>` },
+  { id: 'porta', key: 'porta_entrada', floors: ['all', '1'], icon: 'i-lock', text: d => `<b>Porta</b><span>${d.state ? 'Bloqueada' : 'Aberta'}</span>`, on: d => d.state },
+  { id: 'aqs', key: 'bomba_calor_aqs', floors: ['2'], icon: 'i-heat', text: d => `<b>AQS</b><span>${(d.tempC ?? 0).toFixed(1).replace('.', ',')} °C</span>` },
+  { id: 'sala', key: 'cortina_sala', floors: ['all', '2'], icon: 'i-sofa', text: () => `<b>Sala</b><span>${state.climate.indoorTemp?.toFixed(1) ?? '--'}°</span>` },
+  { id: 'suite', key: 'cortina_suite', floors: ['3'], icon: 'i-curtain', text: d => `<b>Suíte</b><span>${d.offline ? 'cortina offline' : d.state ? 'cortina aberta' : 'cortina fechada'}</span>` }
+];
+const labelLayer = document.getElementById('labels');
+LABELS.forEach(L => {
+  const el = document.createElement('button');
+  el.className = 'tag';
+  el.innerHTML = `<span class="tag-ic"><svg><use href="#${L.icon}"/></svg></span><span class="tag-text"></span>`;
+  el.onclick = () => { if (L.key) focusDevice(L.key); else selectFloor('all'); };
+  labelLayer.appendChild(el);
+  L.el = el;
+  L.textEl = el.querySelector('.tag-text');
+});
+function updateLabelContent() {
+  LABELS.forEach(L => {
+    const d = L.key ? state.devices[L.key] : null;
+    if (L.key && !d) return;
+    L.textEl.innerHTML = L.text(d);
+    L.el.classList.toggle('on', L.on ? !!L.on(d) : !!d.state && !d.offline);
+  });
+}
+const _lv = new THREE.Vector3();
+function updateLabelPositions() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  LABELS.forEach(L => {
+    let visible = L.floors.includes(activeFloor);
+    if (visible) {
+      if (L.key) {
+        const obj = sceneObjects[L.key];
+        if (!obj) { visible = false; } else { obj.mesh.getWorldPosition(_lv); _lv.y += L.dy ?? 0.9; }
+      } else {
+        _lv.copy(L.point());
+      }
+    }
+    if (visible) {
+      _lv.project(camera);
+      visible = _lv.z < 1 && Math.abs(_lv.x) < 1.05 && Math.abs(_lv.y) < 1.05;
+    }
+    if (!visible) { L.el.style.display = 'none'; L.box = null; return; }
+    L.el.style.display = '';
+    const lw = L.el.offsetWidth;
+    L.box = { x: (_lv.x * 0.5 + 0.5) * w - lw / 2, y: (-_lv.y * 0.5 + 0.5) * h - 46, w: lw, h: 36 };
+  });
+  // evita sobreposição: de cima para baixo, empurra a etiqueta para baixo/lado se colidir
+  const placed = [];
+  LABELS.filter(L => L.box).sort((a, b) => a.box.y - b.box.y).forEach(L => {
+    const b = L.box;
+    for (let guard = 0; guard < 6; guard++) {
+      const hit = placed.find(p => b.x < p.x + p.w + 6 && b.x + b.w + 6 > p.x && b.y < p.y + p.h + 6 && b.y + b.h + 6 > p.y);
+      if (!hit) break;
+      b.y = hit.y + hit.h + 8;
+    }
+    b.x = THREE.MathUtils.clamp(b.x, freeRect.l + 6, freeRect.r - b.w - 6);   // dentro da área livre
+    placed.push(b);
+    L.el.style.transform = `translate(${Math.round(b.x)}px, ${Math.round(b.y)}px)`;
+  });
+}
+
+// Raycaster sem disparos acidentais durante rotação da câmara
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+let downPos = { x: 0, y: 0 };
+
+window.addEventListener('pointerdown', (e) => {
+  if (e.isPrimary) downPos = { x: e.clientX, y: e.clientY };
+});
+
+window.addEventListener('pointerup', (e) => {
+  if (!e.isPrimary) return;
+  if (e.target !== renderer.domElement) return;   // só toques no 3D (nunca através de painéis/etiquetas)
+  if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 6) return;
+
+  pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+  pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+
+  const visible = interactiveMeshes.filter(m => m.parent && m.parent.visible);
+  const hits = raycaster.intersectObjects(visible);
+  if (hits.length > 0 && hits[0].object.userData.key) {
+    toggleDevice(hits[0].object.userData.key);
+  }
+});
+
+let lastMotion = 0;
+function animate() {
+  requestAnimationFrame(animate);
+
+  let moving = false;
+  Object.entries(state.devices).forEach(([k, dev]) => {
+    const obj = sceneObjects[k];
+    if (dev.type !== 'blind' || !obj || !obj.parts) return;
+    const target = dev.state ? 0.12 : 1.0;
+    obj.parts.forEach(part => {
+      const m = part.mesh;
+      const d = target - m.scale.y;
+      if (Math.abs(d) < 0.001) return;
+      m.scale.y = Math.abs(d) < 0.004 ? target : m.scale.y + d * 0.12;
+      m.position.y = (part.baseY + part.baseH / 2) - (part.baseH * m.scale.y) / 2;
+      moving = true;
+    });
+  });
+  if (moving) invalidateShadows();
+
+  if (fly) {
+    camera.position.lerp(fly.pos, 0.08);
+    controls.target.lerp(fly.target, 0.08);
+    // termina quando chega (ou por segurança ao fim de ~3 s), para o render a pedido voltar a parar
+    if ((camera.position.distanceTo(fly.pos) < 0.02 && controls.target.distanceTo(fly.target) < 0.02) || ++fly.frames > 180) fly = null;
+    requestRender();
+  }
+  if (floorAnim) { stepFloorAnim(performance.now()); requestRender(); moving = true; }
+  const damping = controls.update();
+  if (damping) requestRender();
+  if (flashHelper) flashHelper.update();
+
+  // Resolução adaptativa
+  const now = performance.now();
+  if (moving || fly || controlsActive || damping) lastMotion = now;
+  const wantDPR = now - lastMotion < 180 ? DPR_MOVE : DPR_FULL;
+  if (wantDPR !== currentDPR) {
+    currentDPR = wantDPR;
+    renderer.setPixelRatio(currentDPR);
+    requestRender(1);
+  }
+
+  // no modo ambiente a rotação desenha a 20 fps (1 em cada 3 frames)
+  if (ambient && controls.autoRotate && !fly && !floorAnim) {
+    ambientFrame = (ambientFrame + 1) % 3;
+    if (ambientFrame !== 0) return;
+  }
+
+  if (renderFrames > 0) {
+    if (shadowsDirty) {
+      renderer.shadowMap.needsUpdate = true;
+      shadowsDirty = false;
+    }
+    if (composer && currentDPR === DPR_FULL && now - lastMotion > 180) composer.render();
+    else renderer.render(scene, camera);
+    updateLabelPositions();
+    if (statsEl) updateStats();
+    renderFrames--;
+    if (!window.__firstFrameMs) window.__firstFrameMs = performance.now();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Auréolas de luz (bloom falso): sprites aditivos, praticamente grátis na GPU
+// ---------------------------------------------------------------------------
+const glowTex = (() => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grd.addColorStop(0, 'rgba(255,255,255,1)');
+  grd.addColorStop(0.25, 'rgba(255,255,255,0.45)');
+  grd.addColorStop(0.6, 'rgba(255,255,255,0.10)');
+  grd.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+})();
+Object.values(sceneObjects).forEach(o => {
+  if (!o.light) return;
+  const sz = new THREE.Box3().setFromObject(o.mesh).getSize(new THREE.Vector3());
+  const span = Math.max(sz.x, sz.y, sz.z);
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: glowTex,
+    color: o.light.color,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  }));
+  sprite.position.copy(o.mesh.position);
+  sprite.scale.set(span * 1.15 + 0.7, Math.min(span * 1.15 + 0.7, sz.y * 1.4 + 0.9), 1);
+  sprite.renderOrder = 10;
+  o.mesh.parent.add(sprite);
+  o.glow = sprite;
+});
+
+// ---------------------------------------------------------------------------
+// Oclusão ambiente (GTAO) só no frame final em repouso: em movimento o render é simples e
+// rápido; quando a câmara pára, desenha-se UM frame de alta qualidade (AO + resolução total).
+// ---------------------------------------------------------------------------
+const AO_ENABLED = qs.get('ao') !== '0';
+let composer = null;
+let gtaoPass = null;
+if (AO_ENABLED) {
+  const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+  composer = new EffectComposer(renderer, rt);
+  composer.setPixelRatio(DPR_FULL);
+  composer.setSize(window.innerWidth, window.innerHeight);
+  composer.addPass(new RenderPass(scene, camera));
+  gtaoPass = new GTAOPass(scene, camera, window.innerWidth, window.innerHeight);
+  gtaoPass.output = GTAOPass.OUTPUT.Default;
+  gtaoPass.blendIntensity = 0.9;
+  gtaoPass.updateGtaoMaterial({ radius: 0.45, distanceExponent: 1.4, thickness: 1.2, scale: 1.0, samples: LOW ? 8 : 16 });
+  gtaoPass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: LOW ? 8 : 16 });
+  // vidro, empena fantasma, cortinados e auréolas não contam para a oclusão
+  const baseOverride = gtaoPass.overrideVisibility.bind(gtaoPass);
+  gtaoPass.overrideVisibility = function () {
+    baseOverride();
+    scene.traverse(o => {
+      if (o.isSprite || (o.material && !Array.isArray(o.material) && o.material.transparent)) o.visible = false;
+    });
+  };
+  composer.addPass(gtaoPass);
+  composer.addPass(new OutputPass());
+}
+
+// ---------------------------------------------------------------------------
+// Luz conforme a hora do dia (dia: sol e sombras; noite: cena escura, luzes em destaque)
+// ---------------------------------------------------------------------------
+var nightFactor = 0;
+function applyTimeOfDay(hour) {
+  const smooth = (a, b, x) => THREE.MathUtils.smoothstep(x, a, b);
+  const day = smooth(6.5, 9, hour) * (1 - smooth(18.5, 21, hour));   // 0 noite … 1 dia
+  nightFactor = 1 - day;
+  const golden = Math.max(0, 1 - Math.abs(hour - 19) / 2) * day;      // fim de tarde quente
+  sunLight.intensity = 2.1 * day;
+  sunLight.color.setHSL(0.09, 0.5 + 0.4 * golden, 0.93 - 0.12 * golden);
+  // o sol varre um pouco ao longo do dia (sempre do lado visível da câmara)
+  const az = THREE.MathUtils.degToRad(35 + (hour - 13) * 4);
+  sunLight.position.set(18 * Math.cos(az), 12 + 10 * day, 18 * Math.sin(az));
+  hemiLight.intensity = 0.65 * (0.35 + 0.65 * day);
+  hemiLight.color.setHSL(0.08, 0.25, 0.55 + 0.4 * day);
+  scene.environmentIntensity = 0.55 * (0.35 + 0.65 * day);
+  renderer.toneMappingExposure = 1.05 * (0.82 + 0.18 * day);
+  document.body.classList.toggle('night', nightFactor > 0.6);
+  invalidateShadows();
+  updateAll();
+}
+
+// Ecrã inteiro ao primeiro toque (para browsers sem modo quiosque)
+if (isTouch && document.documentElement.requestFullscreen) {
+  window.addEventListener('pointerdown', () => {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+  }, { once: true });
+}
+
+// Contador de desempenho para testar no tablet: ?stats=1
+const statsEl = qs.get('stats') ? Object.assign(document.createElement('div'), { className: 'perf-hud' }) : null;
+if (statsEl) document.body.appendChild(statsEl);
+let fpsFrames = 0;
+let fpsT0 = performance.now();
+let lastRenderT = 0;
+const hudInfo = () => `${window.innerWidth}×${window.innerHeight} @${window.devicePixelRatio} · render DPR ${currentDPR} · ${LOW ? 'leve' : 'alto'}`;
+function updateStats() {
+  fpsFrames++;
+  const t = performance.now();
+  lastRenderT = t;
+  if (t - fpsT0 >= 500) {
+    const fps = Math.round(fpsFrames * 1000 / (t - fpsT0));
+    statsEl.textContent = `${fps} fps · ${renderer.info.render.calls} draw · ${hudInfo()}`;
+    fpsFrames = 0;
+    fpsT0 = t;
+  }
+}
+// sem render há algum tempo = repouso (render a pedido), não "fps baixo"
+if (statsEl) setInterval(() => {
+  if (performance.now() - lastRenderT > 700) {
+    statsEl.textContent = `em repouso · ${hudInfo()}`;
+    fpsFrames = 0;
+    fpsT0 = performance.now();
+  }
+}, 700);
+
+// ---------------------------------------------------------------------------
+// Modo ambiente (proteção de ecrã do tablet de parede): após X min sem toques a interface
+// recolhe-se, fica o relógio grande e a casa roda devagar (20 fps, resolução leve).
+// À noite fica parada e escurecida — custo praticamente zero. Um toque volta ao normal.
+// ---------------------------------------------------------------------------
+const IDLE_MS = (Number(qs.get('idle')) || 180) * 1000;
+const ambientEl = document.createElement('div');
+ambientEl.id = 'ambient';
+ambientEl.innerHTML = `
+  <div class="amb-clock">
+    <div class="amb-time" id="amb-time">--:--</div>
+    <div class="amb-date" id="amb-date"></div>
+    <div class="amb-info" id="amb-info"></div>
+    <div class="amb-hint">Toque para voltar</div>
+  </div>
+  <div class="amb-widgets">
+    <section class="glass widget w-weather" id="w-weather" hidden>
+      <div class="w-head"><span>Meteorologia</span><span class="muted" id="w-wx-local">Porto · IPMA</span></div>
+      <div class="w-wx-now">
+        <svg class="w-wx-ic"><use id="w-wx-ic" href="#i-sun"/></svg>
+        <div><div class="w-big" id="w-wx-max">--°</div><div class="muted" id="w-wx-desc"></div></div>
+      </div>
+      <div class="w-wx-days" id="w-wx-days"></div>
+    </section>
+    <section class="glass widget w-energy">
+      <div class="w-head"><span>Energia agora</span><span class="muted">hoje <b id="w-en-kwh">--</b> kWh</span></div>
+      <div class="w-en-row">
+        <div><span class="w-dot sun"></span>Solar<div class="w-big" id="w-en-solar">--</div></div>
+        <div><span class="w-dot home"></span>Casa<div class="w-big" id="w-en-load">--</div></div>
+      </div>
+      <div class="w-bar"><span id="w-en-bar"></span></div>
+      <div class="muted w-small" id="w-en-note"></div>
+    </section>
+    <section class="glass widget w-home">
+      <div class="w-head"><span>Casa</span><span class="muted" id="w-home-temp"></span></div>
+      <div class="w-home-grid">
+        <div><svg><use href="#i-lock"/></svg><b id="w-h-door">—</b><span>porta</span></div>
+        <div><svg><use href="#i-car"/></svg><b id="w-h-gate">—</b><span>portão</span></div>
+        <div><svg><use href="#i-plug"/></svg><b id="w-h-ev">—</b><span>Wallbox</span></div>
+        <div><svg><use href="#i-heat"/></svg><b id="w-h-aqs">—</b><span>água quente</span></div>
+      </div>
+    </section>
+  </div>`;
+document.body.appendChild(ambientEl);
+let ambient = false;
+let ambientFrame = 0;
+let swallowPointerUp = false;
+let idleTimer = null;
+
+// ---------------------------------------------------------------------------
+// Meteorologia (servidor local → IPMA). ?wxdemo=1 usa dados de demonstração para pré-visualizar.
+// ---------------------------------------------------------------------------
+const WX = {
+  sun: { ic: 'i-sun', txt: 'Céu limpo' },
+  partly: { ic: 'i-partly', txt: 'Pouco nublado' },
+  cloud: { ic: 'i-cloud', txt: 'Nublado' },
+  rain: { ic: 'i-rain', txt: 'Chuva' },
+  fog: { ic: 'i-fog', txt: 'Nevoeiro' },
+  snow: { ic: 'i-snowflake', txt: 'Neve' },
+  storm: { ic: 'i-storm', txt: 'Trovoada' }
+};
+function wxKind(t) {
+  if (t === 1) return 'sun';
+  if ([2, 3, 25].includes(t)) return 'partly';
+  if ([4, 5, 24, 27].includes(t)) return 'cloud';
+  if (t >= 6 && t <= 15) return 'rain';
+  if ([16, 17, 26].includes(t)) return 'fog';
+  if ([18, 22, 28, 29, 30].includes(t)) return 'snow';
+  if ([19, 20, 21, 23].includes(t)) return 'storm';
+  return 'cloud';
+}
+let weather = null;
+async function loadWeather() {
+  if (qs.get('wxdemo')) {
+    const d = new Date();
+    const iso = k => new Date(d.getTime() + k * 864e5).toISOString().slice(0, 10);
+    weather = { local: 'Porto (demo)', days: [
+      { date: iso(0), tMin: 9, tMax: 16, type: 3, rain: 10 }, { date: iso(1), tMin: 10, tMax: 15, type: 9, rain: 80 },
+      { date: iso(2), tMin: 8, tMax: 14, type: 4, rain: 30 }, { date: iso(3), tMin: 7, tMax: 17, type: 1, rain: 0 }] };
+  } else {
+    try {
+      const r = await fetch('/api/weather');
+      weather = r.ok ? await r.json() : null;
+    } catch { weather = null; }
+  }
+  renderWeather();
+}
+function renderWeather() {
+  const ok = weather && weather.days && weather.days.length;
+  document.getElementById('w-weather').hidden = !ok;
+  document.getElementById('wx-pill').hidden = !ok;
+  if (!ok) return;
+  const t = weather.days[0];
+  const k = WX[wxKind(t.type)];
+  document.getElementById('wx-pill-ic').setAttribute('href', `#${k.ic}`);
+  document.getElementById('wx-pill-text').textContent = `${Math.round(t.tMax)}° / ${Math.round(t.tMin)}°`;
+  document.getElementById('w-wx-ic').setAttribute('href', `#${k.ic}`);
+  document.getElementById('w-wx-max').textContent = `${Math.round(t.tMax)}°`;
+  document.getElementById('w-wx-desc').textContent = `${k.txt} · mín ${Math.round(t.tMin)}° · chuva ${Math.round(t.rain)}%`;
+  document.getElementById('w-wx-local').textContent = `${weather.local} · IPMA`;
+  document.getElementById('w-wx-days').innerHTML = weather.days.slice(1, 4).map(d => {
+    const kk = WX[wxKind(d.type)];
+    const wd = new Date(`${d.date}T12:00:00`).toLocaleDateString('pt-PT', { weekday: 'short' }).replace('.', '');
+    return `<div><span class="muted">${wd}</span><svg><use href="#${kk.ic}"/></svg><b>${Math.round(d.tMax)}°</b><span class="muted">${Math.round(d.tMin)}°</span></div>`;
+  }).join('');
+}
+loadWeather();
+setInterval(loadWeather, 30 * 60 * 1000);
+
+function updateAmbientText() {
+  const now = new Date();
+  document.getElementById('amb-time').textContent = now.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+  document.getElementById('amb-date').textContent = now.toLocaleDateString('pt-PT', { weekday: 'long', day: 'numeric', month: 'long' });
+  const c = state.climate;
+  document.getElementById('amb-info').textContent = `${(c.indoorTemp ?? 22).toFixed(1)}° interior · ${c.humidity}% HR`;
+  // Widget energia
+  const e = state.energy;
+  const loadW = Object.values(state.devices).reduce((a, d) => a + (d.planned ? 0 : d.powerW || 0), e.baseLoadW || 240);
+  const solarW = (e.solarKw ?? 0) * 1000;
+  document.getElementById('w-en-kwh').textContent = (e.todayKwh ?? 0).toFixed(1);
+  document.getElementById('w-en-solar').textContent = `${(solarW / 1000).toFixed(2)} kW`;
+  document.getElementById('w-en-load').textContent = `${(loadW / 1000).toFixed(2)} kW`;
+  const cover = loadW > 0 ? Math.min(100, Math.round(solarW / loadW * 100)) : 0;
+  document.getElementById('w-en-bar').style.width = `${cover}%`;
+  document.getElementById('w-en-note').textContent = solarW >= loadW ? `Solar cobre o consumo · excedente ${((solarW - loadW) / 1000).toFixed(2)} kW` : `Solar cobre ${cover}% do consumo`;
+  // Widget casa
+  const D = state.devices;
+  document.getElementById('w-h-door').textContent = D.porta_entrada ? (D.porta_entrada.state ? 'Bloqueada' : 'Aberta') : '—';
+  document.getElementById('w-h-gate').textContent = D.portao_garagem?.state ? 'Aberto' : 'Fechado';
+  document.getElementById('w-h-ev').textContent = D.wallbox_eqe ? (D.wallbox_eqe.state ? kw(D.wallbox_eqe.powerW) : 'Parado') : '—';
+  document.getElementById('w-h-aqs').textContent = D.bomba_calor_aqs ? `${(D.bomba_calor_aqs.tempC ?? 0).toFixed(1).replace('.', ',')} °C` : '—';
+  document.getElementById('w-home-temp').textContent = `${(c.indoorTemp ?? 22).toFixed(1)}°`;
+}
+function enterAmbient() {
+  if (ambient) return;
+  ambient = true;
+  updateAmbientText();
+  document.body.classList.add('ambient');
+  const still = nightFactor > 0.6;
+  document.body.classList.toggle('ambient-night', still);
+  updateFraming();
+  if (activeFloor !== 'all') selectFloor('all');
+  else flyTo(VIEWS.all.pos, VIEWS.all.target);
+  controls.autoRotate = !still;
+  controls.autoRotateSpeed = 0.45;
+  requestRender();
+}
+function exitAmbient() {
+  if (!ambient) return;
+  ambient = false;
+  controls.autoRotate = false;
+  document.body.classList.remove('ambient', 'ambient-night');
+  updateFraming();
+  flyTo(VIEWS[activeFloor].pos, VIEWS[activeFloor].target);
+  requestRender();
+}
+function resetIdle() {
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(enterAmbient, IDLE_MS);
+}
+window.addEventListener('pointerdown', (e) => {
+  if (ambient) {
+    e.stopPropagation();
+    e.preventDefault();
+    swallowPointerUp = true;
+    exitAmbient();
+  }
+  resetIdle();
+}, { capture: true });
+window.addEventListener('pointerup', (e) => {
+  if (swallowPointerUp) { e.stopPropagation(); swallowPointerUp = false; }
+}, { capture: true });
+window.addEventListener('click', (e) => {
+  if (document.body.classList.contains('ambient-exit-guard')) e.stopPropagation();
+}, { capture: true });
+setInterval(() => { if (ambient) updateAmbientText(); }, 20000);
+resetIdle();
+
+// Permite abrir diretamente um piso: ?floor=1|2|3|all  e  ?roof=1
+const params = qs;
+updateFraming();
+const initialFloor = ['1', '2', '3', 'all'].includes(params.get('floor')) ? params.get('floor') : '1';
+selectFloor(params.get('from') || initialFloor, { instant: true });
+if (params.get('from') && params.get('to')) selectFloor(params.get('to'));
+const hourOverride = qs.get('hour');   // ?hour=21 para testar a iluminação noturna
+const currentHour = () => hourOverride !== null ? Number(hourOverride) : new Date().getHours() + new Date().getMinutes() / 60;
+applyTimeOfDay(currentHour());
+setInterval(() => applyTimeOfDay(currentHour()), 5 * 60 * 1000);
+if (params.get('focus')) focusDevice(params.get('focus'));
+if (params.get('stats')) setTimeout(() => console.log('[stats] frames@8s', renderer.info.render.frame), 8000);
+if (params.get('stats')) setTimeout(() => console.log('[stats]', JSON.stringify(renderer.info.render), 'geom', renderer.info.memory.geometries, 'programs', renderer.info.programs.length), 3000);
+if (params.get('stats')) setTimeout(() => {
+  let lights = 0;
+  let meshes = 0;
+  scene.traverseVisible(o => { if (o.isPointLight && o.intensity > 0) lights++; if (o.isMesh) meshes++; });
+  console.log('[eval]', JSON.stringify({
+    calls: renderer.info.render.calls, tris: renderer.info.render.triangles,
+    programs: renderer.info.programs.length, textures: renderer.info.memory.textures,
+    geometries: renderer.info.memory.geometries, visibleMeshes: meshes, pointLights: lights,
+    firstFrameMs: Math.round(window.__firstFrameMs || -1),
+    buildMs: Math.round(window.__tBuild1 - window.__tBuild0), beforeBuildMs: Math.round(window.__tBuild0), dpr: currentDPR, low: LOW,
+    jsHeapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null
+  }));
+}, 3500);
+if (params.get('cam')) { const c = params.get('cam').split(',').map(Number); flyTo(c.slice(0, 3), c.slice(3, 6), true); }   // depuração: ?cam=x,y,z,tx,ty,tz
+if (params.get('view') === 'top') flyTo([0, 26, -0.01], [0, 0, 0], true);   // planta (validação), jardim em cima como na planta
+if (params.get('roof') === '1') window.toggleRoof();
+if (params.get('ambient') === '1') { document.body.classList.add('no-anim'); enterAmbient(); }   // pré-visualizar o modo ambiente
+syncBackend();
+animate();
+
+let lastPortrait = isPortrait();
+window.addEventListener('resize', () => {
+  updateFraming();
+  if (isPortrait() !== lastPortrait) {   // rodou o tablet: reenquadra a vista atual
+    lastPortrait = isPortrait();
+    flyTo(VIEWS[activeFloor].pos, VIEWS[activeFloor].target);
+  }
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  if (composer) composer.setSize(window.innerWidth, window.innerHeight);
+  requestRender();
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) requestRender(); });
