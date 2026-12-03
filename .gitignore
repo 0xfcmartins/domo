@@ -7,6 +7,7 @@ fotos/
 # ambiente / segredos (tokens SmartThings, etc.)
 .env
 .env.*
+!.env.example
 
 # sistema / editores
 node_modules/
