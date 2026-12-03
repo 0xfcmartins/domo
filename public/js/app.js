@@ -6,6 +6,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildHouseScene } from './house-builder.js';
+import { simulateDay, nowSnapshot, history, STEPS, TARIFF_BUY } from './energy.js';
 
 // Estado local inicial (sincronizado automaticamente com /api/state se server.js estiver ativo)
 let state = {
@@ -529,7 +530,7 @@ function drawEnergyChart() {
   const svg = document.getElementById('energy-chart');
   const hist = Array.isArray(state.energy?.history) && state.energy.history.length === 24 ? state.energy.history : null;
   const data = hist || SAMPLE_PROFILE;
-  document.getElementById('energy-note').textContent = hist ? '' : 'perfil de exemplo';
+  document.getElementById('energy-note').textContent = hist ? (state.energy.simulated ? 'consumo por hora · simulado' : '') : 'perfil de exemplo';
   // Agrega em 8 blocos de 3 h → degraus
   const blocks = [];
   for (let i = 0; i < 24; i += 3) blocks.push(data[i] + data[i + 1] + data[i + 2]);
@@ -572,6 +573,15 @@ function updateAll() {
     o.mesh.material.emissiveIntensity = on ? 1.8 : 0.08;
     if (o.glow) o.glow.material.opacity = on ? 0.35 + 0.5 * nightFactor : 0;
   });
+
+  // LED da Wallbox: lima a carregar, branco suave em repouso
+  const wbo = sceneObjects.wallbox_eqe;
+  if (wbo?.led) {
+    const charging = !!state.devices.wallbox_eqe?.state;
+    wbo.led.material.color.setHex(charging ? 0xbfe59a : 0xe8eef2);
+    wbo.led.material.emissive.setHex(charging ? 0xbfe59a : 0xe8eef2);
+    wbo.led.material.emissiveIntensity = charging ? 2.4 : 0.6;
+  }
 
   ['ac_sala', 'ac_suite'].forEach(k => {
     if (!state.devices[k] || !sceneObjects[k]) return;
@@ -616,9 +626,14 @@ function updateAll() {
   grid.innerHTML = '';
   const devs = Object.entries(state.devices);
   const solar = state.devices.solar_fv;
+  if (energySim) {                                   // simulação (sem inversor/contador)
+    if (solar) solar.genW = Math.round(energySim.snap.solarW);
+    e.simulated = true;
+  }
   if (solar) e.solarKw = (solar.genW ?? 0) / 1000;
   let loadW = e.baseLoadW || 240;
   devs.forEach(([, d]) => { if (!d.planned) loadW += d.powerW || 0; });
+  if (energySim) loadW = Math.round(energySim.snap.loadW);
   const onFloor = ([, d]) => activeFloor === 'all' || d.floor === activeFloor;
   const real = devs.filter(([, d]) => !d.planned).filter(onFloor);
   const planned = devs.filter(([, d]) => d.planned).filter(onFloor);
@@ -704,6 +719,7 @@ function updateLabelPositions() {
       b.y = hit.y + hit.h + 8;
     }
     b.x = THREE.MathUtils.clamp(b.x, freeRect.l + 6, freeRect.r - b.w - 6);   // dentro da área livre
+    b.y = Math.max(b.y, freeRect.t + 6);
     placed.push(b);
     L.el.style.transform = `translate(${Math.round(b.x)}px, ${Math.round(b.y)}px)`;
   });
@@ -1006,6 +1022,7 @@ async function loadWeather() {
     } catch { weather = null; }
   }
   renderWeather();
+  if (energySim) refreshEnergySim();
 }
 function renderWeather() {
   const ok = weather && weather.days && weather.days.length;
@@ -1055,6 +1072,7 @@ function updateAmbientText() {
 }
 function enterAmbient() {
   if (ambient) return;
+  closeEnergy();
   ambient = true;
   updateAmbientText();
   document.body.classList.add('ambient');
@@ -1098,6 +1116,202 @@ window.addEventListener('click', (e) => {
 setInterval(() => { if (ambient) updateAmbientText(); }, 20000);
 resetIdle();
 
+// ---------------------------------------------------------------------------
+// ENERGIA (simulada): perfil do dia + painel com fluxo, indicadores, gráfico e repartição
+// ---------------------------------------------------------------------------
+var energySim = null;
+let energyRange = 'day';
+const fmtKw = w => `${(w / 1000).toFixed(w >= 10000 ? 1 : 2).replace('.', ',')} kW`;
+const fmtKwh = k => `${k.toFixed(k >= 100 ? 0 : 1).replace('.', ',')}`;
+const fmtEur = v => `${v.toFixed(2).replace('.', ',')} €`;
+
+function refreshEnergySim() {
+  const now = new Date();
+  if (qs.get('hour') !== null) {                     // ?hour=13 também move o "agora" da simulação
+    const h = Number(qs.get('hour'));
+    now.setHours(Math.floor(h), Math.round((h % 1) * 60), 0, 0);
+  }
+  const today = weather?.days?.[0];
+  const sameDay = today && today.date === now.toISOString().slice(0, 10);
+  const profile = simulateDay(now, { ipmaType: sameDay ? today.type : null });
+  const snap = nowSnapshot(profile, now);
+  energySim = { profile, snap, date: now };
+  // alimenta o resto do dashboard (cartão "Energia Hoje", pastilha do topo, modo ambiente)
+  const hourly = [];
+  for (let h = 0; h < 24; h++) hourly.push(profile.load.slice(h * 4, h * 4 + 4).reduce((a, w) => a + w, 0) / 4000);
+  state.energy.history = hourly;
+  state.energy.todayKwh = snap.solarKwh;
+  state.energy.simulated = true;
+  updateAll();
+  if (document.body.classList.contains('energy-open')) renderEnergyView();
+}
+
+function soFar(profile, idx) {
+  const k = arr => arr.slice(0, idx + 1).reduce((a, w) => a + w, 0) / 4000;
+  const t = { solar: k(profile.solar), load: k(profile.load), base: k(profile.base), aqs: k(profile.aqs), ev: k(profile.ev), imp: k(profile.imp), exp: k(profile.exp) };
+  t.self = t.solar - t.exp;
+  t.selfPct = t.solar > 0 ? t.self / t.solar * 100 : 0;
+  t.autoPct = t.load > 0 ? t.self / t.load * 100 : 0;
+  t.saved = t.self * TARIFF_BUY + t.exp * 0.05;
+  return t;
+}
+
+function renderFlow(snap) {
+  const svg = document.getElementById('flow-svg');
+  const N = {
+    solar: { x: 260, y: 62, ic: 'i-sun', lbl: 'Solar', val: snap.solarW },
+    grid: { x: 72, y: 176, ic: 'i-bolt', lbl: snap.expW > 20 ? 'Para a rede' : 'Da rede', val: snap.expW > 20 ? snap.expW : snap.impW },
+    home: { x: 260, y: 176, ic: 'i-home', lbl: 'Casa', val: snap.baseW },
+    ev: { x: 448, y: 116, ic: 'i-plug', lbl: 'Wallbox EQE', val: snap.evW },
+    aqs: { x: 448, y: 236, ic: 'i-heat', lbl: 'Água quente', val: snap.aqsW }
+  };
+  const solarToHome = Math.min(snap.solarW, snap.loadW);
+  const links = [
+    { d: 'M260 94 L260 144', w: solarToHome, cls: 'solar' },
+    { d: 'M232 76 C150 84 92 112 78 144', w: snap.expW, cls: 'export' },
+    { d: 'M104 176 L228 176', w: snap.impW, cls: 'grid' },
+    { d: 'M290 166 C350 148 380 120 416 116', w: snap.evW, cls: 'use' },
+    { d: 'M290 186 C350 208 380 232 416 236', w: snap.aqsW, cls: 'use' }
+  ];
+  const width = w => 2 + Math.min(9, w / 800);
+  const dur = w => Math.max(0.45, 2.2 - w / 3500).toFixed(2);
+  svg.innerHTML = links.map(l => `
+      <path class="fl-track" d="${l.d}" stroke-width="${width(l.w) + 2}"/>
+      ${l.w > 20 ? `<path class="fl-run ${l.cls}" d="${l.d}" stroke-width="${width(l.w)}" style="animation-duration:${dur(l.w)}s"/>` : ''}`).join('') +
+    Object.entries(N).map(([k, n]) => `
+      <g class="node ${k} ${n.val > 20 ? 'on' : ''}" transform="translate(${n.x} ${n.y})">
+        <circle r="30"/>
+        <svg x="-13" y="-13" width="26" height="26"><use href="#${n.ic}"/></svg>
+        <text class="n-val" y="${k === 'solar' ? -40 : 50}">${fmtKw(n.val)}</text>
+        <text class="n-lbl" y="${k === 'solar' ? -55 : 64}">${n.lbl}</text>
+      </g>`).join('');
+  document.getElementById('ev-now-time').textContent = new Date().toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+}
+
+function renderKpis(t) {
+  const kpi = (lbl, val, unit, extra = '', cls = '') => `<div class="kpi ${cls}"><div class="k-lbl">${lbl}</div><div class="k-val">${val}<small>${unit}</small></div>${extra}</div>`;
+  const bar = pct => `<div class="k-bar"><span style="width:${Math.min(100, pct).toFixed(0)}%"></span></div>`;
+  document.getElementById('ev-kpis').innerHTML =
+    kpi('Produção hoje', fmtKwh(t.solar), 'kWh') +
+    kpi('Consumo hoje', fmtKwh(t.load), 'kWh') +
+    kpi('Autossuficiência', t.autoPct.toFixed(0), '%', bar(t.autoPct)) +
+    kpi('Autoconsumo', t.selfPct.toFixed(0), '%', bar(t.selfPct)) +
+    kpi('Da rede', fmtKwh(t.imp), 'kWh') +
+    kpi('Poupança hoje', t.saved.toFixed(2).replace('.', ','), '€', '', 'hi');
+}
+
+function renderChart() {
+  const svg = document.getElementById('ev-chart');
+  const W = 640, H = 220, pad = { l: 34, r: 8, t: 10, b: 22 };
+  const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
+  const titles = { day: 'Produção vs consumo · hoje', week: 'Últimos 7 dias', month: 'Últimos 30 dias' };
+  document.getElementById('ev-chart-title').textContent = titles[energyRange];
+  if (energyRange === 'day') {
+    const P = energySim.profile;
+    const max = Math.max(1000, ...P.solar, ...P.load) * 1.08;
+    const X = i => pad.l + (i / (STEPS - 1)) * iw;
+    const Y = w => pad.t + ih - (w / max) * ih;
+    const line = arr => arr.map((w, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(w).toFixed(1)}`).join(' ');
+    const band = (top, bot) => `M${top.map((w, i) => `${X(i).toFixed(1)} ${Y(w).toFixed(1)}`).join(' L')} L${bot.map((w, i) => `${X(i).toFixed(1)} ${Y(w).toFixed(1)}`).reverse().join(' L')} Z`;
+    const impTop = P.load.map((l, i) => Math.max(l, P.solar[i]));
+    const expTop = P.solar.map((sv, i) => Math.max(sv, P.load[i]));
+    const idx = energySim.snap.idx;
+    const kTicks = [0, max / 2, max].map(v => `<text x="${pad.l - 6}" y="${Y(v) + 3}" text-anchor="end">${(v / 1000).toFixed(1)}${v === max ? ' kW' : ''}</text><line x1="${pad.l}" x2="${W - pad.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(255,255,255,0.07)"/>`).join('');
+    const hTicks = [0, 6, 12, 18, 24].map(h => `<text x="${pad.l + (h / 24) * iw}" y="${H - 6}" text-anchor="middle">${String(h).padStart(2, '0')}h</text>`).join('');
+    svg.innerHTML = `${kTicks}${hTicks}
+      <path d="${band(impTop, P.solar)}" fill="rgba(241,169,120,0.32)"/>
+      <path d="${band(expTop, P.load)}" fill="rgba(158,216,240,0.30)"/>
+      <path d="${line(P.solar)} L${X(STEPS - 1)} ${Y(0)} L${X(0)} ${Y(0)} Z" fill="rgba(191,229,154,0.22)"/>
+      <path d="${line(P.solar)}" fill="none" stroke="#bfe59a" stroke-width="2"/>
+      <path d="${line(P.load)}" fill="none" stroke="#f1c87a" stroke-width="1.6"/>
+      <line x1="${X(idx)}" x2="${X(idx)}" y1="${pad.t}" y2="${pad.t + ih}" stroke="rgba(255,255,255,0.5)" stroke-dasharray="3 3"/>
+      <circle cx="${X(idx)}" cy="${Y(P.solar[idx])}" r="4" fill="#bfe59a"/>
+      <circle cx="${X(idx)}" cy="${Y(P.load[idx])}" r="4" fill="#f1c87a"/>`;
+  } else {
+    const days = history(energyRange === 'week' ? 7 : 30);
+    const max = Math.max(...days.map(d => Math.max(d.solar, d.load))) * 1.1;
+    const n = days.length, slot = iw / n, bw = Math.max(3, slot * 0.36);
+    const Y = v => pad.t + ih - (v / max) * ih;
+    const lbl = d => energyRange === 'week' ? d.date.toLocaleDateString('pt-PT', { weekday: 'short' }).replace('.', '') : String(d.date.getDate());
+    const kTicks = [0, max / 2, max].map(v => `<text x="${pad.l - 6}" y="${Y(v) + 3}" text-anchor="end">${v.toFixed(0)}${v === max ? ' kWh' : ''}</text><line x1="${pad.l}" x2="${W - pad.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(255,255,255,0.07)"/>`).join('');
+    svg.innerHTML = `${kTicks}` + days.map((d, i) => {
+      const x = pad.l + i * slot + slot / 2;
+      const showLbl = energyRange === 'week' || i % 3 === 0 || i === n - 1;
+      return `<rect x="${(x - bw - 1).toFixed(1)}" y="${Y(d.solar).toFixed(1)}" width="${bw.toFixed(1)}" height="${(pad.t + ih - Y(d.solar)).toFixed(1)}" rx="2" fill="#bfe59a"/>
+        <rect x="${(x + 1).toFixed(1)}" y="${Y(d.load).toFixed(1)}" width="${bw.toFixed(1)}" height="${(pad.t + ih - Y(d.load)).toFixed(1)}" rx="2" fill="#f1c87a" opacity="0.85"/>
+        ${showLbl ? `<text x="${x.toFixed(1)}" y="${H - 6}" text-anchor="middle">${lbl(d)}</text>` : ''}`;
+    }).join('');
+  }
+}
+
+function renderSplit(t) {
+  const parts = [
+    { k: 'Casa (base)', v: t.base, c: '#f7f5f2' },
+    { k: 'Wallbox EQE', v: t.ev, c: '#9ed8f0' },
+    { k: 'Água quente (AQS)', v: t.aqs, c: '#f3a97a' }
+  ];
+  const tot = parts.reduce((a, p) => a + p.v, 0) || 1;
+  let off = 0;
+  document.getElementById('ev-donut').innerHTML = '<circle cx="60" cy="60" r="44" stroke="rgba(255,255,255,0.08)"/>' + parts.map(p => {
+    const len = (p.v / tot) * 100;
+    const c = `<circle cx="60" cy="60" r="44" stroke="${p.c}" pathLength="100" stroke-dasharray="${Math.max(0, len - 1).toFixed(2)} 100" stroke-dashoffset="${(-off).toFixed(2)}"/>`;
+    off += len;
+    return c;
+  }).join('');
+  document.getElementById('ev-split').innerHTML = parts.map(p => `<div><span class="sw" style="background:${p.c}"></span>${p.k}<b>${fmtKwh(p.v)} kWh</b></div>`).join('') +
+    `<div class="muted" style="font-size:0.7rem">Custo da rede hoje <b>${fmtEur(t.imp * TARIFF_BUY)}</b></div>`;
+}
+
+function renderTip(snap, t) {
+  let ic = 'i-leaf', warn = false, title, text;
+  if (snap.expW > 1500 && snap.evW === 0) {
+    title = `Excedente de ${fmtKw(snap.expW)}`;
+    text = 'Bom momento para carregar o EQE ou aquecer a água com energia solar.';
+  } else if (snap.evW > 0 && snap.impW > 2000) {
+    ic = 'i-plug'; warn = true;
+    title = 'A Wallbox está a puxar da rede';
+    text = `${fmtKw(snap.impW)} da rede agora. Carregar ao meio-dia aproveitaria o solar.`;
+  } else if (snap.solarW < 20) {
+    ic = 'i-moon';
+    title = 'Sem produção solar';
+    text = `Hoje o solar cobriu ${t.autoPct.toFixed(0)}% do consumo e poupou ${fmtEur(t.saved)}.`;
+  } else {
+    title = `Solar a cobrir ${Math.min(100, (snap.solarW / Math.max(1, snap.loadW)) * 100).toFixed(0)}% do consumo`;
+    text = `Autoconsumo hoje ${t.selfPct.toFixed(0)}% · poupança ${fmtEur(t.saved)}.`;
+  }
+  document.getElementById('ev-tip').innerHTML = `<span class="tip-ic ${warn ? 'warn' : ''}"><svg><use href="#${ic}"/></svg></span><div><b>${title}</b><p>${text}</p></div>`;
+}
+
+function renderEnergyView() {
+  if (!energySim) return;
+  const t = soFar(energySim.profile, energySim.snap.idx);
+  renderFlow(energySim.snap);
+  renderKpis(t);
+  renderChart();
+  renderSplit(t);
+  renderTip(energySim.snap, t);
+}
+function openEnergy() {
+  document.body.classList.add('energy-open');
+  document.getElementById('energy-view').hidden = false;
+  renderEnergyView();
+}
+function closeEnergy() {
+  document.body.classList.remove('energy-open');
+  document.getElementById('energy-view').hidden = true;
+  requestRender();
+}
+document.getElementById('energy-open').addEventListener('click', openEnergy);
+document.getElementById('energy-close').addEventListener('click', closeEnergy);
+document.querySelectorAll('.floor-btn').forEach(b => b.addEventListener('click', closeEnergy));
+document.querySelectorAll('#ev-range button').forEach(b => b.addEventListener('click', () => {
+  energyRange = b.dataset.range;
+  document.querySelectorAll('#ev-range button').forEach(x => x.classList.toggle('active', x === b));
+  renderChart();
+}));
+refreshEnergySim();
+setInterval(refreshEnergySim, 60 * 1000);
+
 // Permite abrir diretamente um piso: ?floor=1|2|3|all  e  ?roof=1
 const params = qs;
 updateFraming();
@@ -1127,6 +1341,7 @@ if (params.get('stats')) setTimeout(() => {
 if (params.get('cam')) { const c = params.get('cam').split(',').map(Number); flyTo(c.slice(0, 3), c.slice(3, 6), true); }   // depuração: ?cam=x,y,z,tx,ty,tz
 if (params.get('view') === 'top') flyTo([0, 26, -0.01], [0, 0, 0], true);   // planta (validação), jardim em cima como na planta
 if (params.get('roof') === '1') window.toggleRoof();
+if (params.get('energy') === '1') openEnergy();   // abrir já o painel de energia
 if (params.get('ambient') === '1') { document.body.classList.add('no-anim'); enterAmbient(); }   // pré-visualizar o modo ambiente
 syncBackend();
 animate();

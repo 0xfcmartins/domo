@@ -73,10 +73,10 @@
       <button class="floor-btn" data-floor="3">Piso 3</button>
     </nav>
 
-    <div class="glass pill eco-pill">
-      <span class="pill-ic"><svg><use href="#i-leaf"/></svg></span>
+    <button class="glass pill eco-pill" id="energy-open" title="Abrir energia">
+      <span class="pill-ic"><svg><use href="#i-bolt"/></svg></span>
       <span>Solar <strong id="solar-kw">3.45 kW</strong> · Casa <strong id="load-w">840 W</strong></span>
-    </div>
+    </button>
 
     <div class="topbar-right">
       <div class="glass pill wx-pill" id="wx-pill" hidden>
@@ -213,6 +213,58 @@
         <span class="scene-sub">Cena do SmartThings</span>
         <span class="scene-go"><svg><use href="#i-arrow"/></svg></span>
       </button>
+    </div>
+  </section>
+
+  <!-- Energia (dados simulados até haver inversor/contador) -->
+  <section id="energy-view" class="energy-view" hidden>
+    <header class="ev-head">
+      <div class="ev-title">
+        <span class="round-ic dark"><svg><use href="#i-bolt"/></svg></span>
+        <div>
+          <h2>Energia</h2>
+          <span class="muted" id="ev-sub">Casa E · 6,55 kWp</span>
+        </div>
+        <span class="chip sim-chip"><svg><use href="#i-auto"/></svg>Dados simulados · sem inversor nem contador</span>
+      </div>
+      <button class="icon-btn light" id="energy-close" aria-label="Fechar">✕</button>
+    </header>
+
+    <div class="ev-grid">
+      <article class="glass card ev-flow">
+        <div class="ev-card-head"><span>Agora</span><span class="muted" id="ev-now-time"></span></div>
+        <svg viewBox="0 0 520 300" class="flow-svg" id="flow-svg"></svg>
+      </article>
+
+      <article class="glass card ev-kpis" id="ev-kpis"></article>
+
+      <article class="glass card ev-chart">
+        <div class="ev-card-head">
+          <span id="ev-chart-title">Produção vs consumo · hoje</span>
+          <div class="seg mini" id="ev-range">
+            <button data-range="day" class="active">Hoje</button>
+            <button data-range="week">7 dias</button>
+            <button data-range="month">Mês</button>
+          </div>
+        </div>
+        <svg viewBox="0 0 640 220" preserveAspectRatio="none" class="ev-chart-svg" id="ev-chart"></svg>
+        <div class="ev-legend">
+          <span><i class="lg solar"></i>Produção solar</span>
+          <span><i class="lg load"></i>Consumo</span>
+          <span><i class="lg imp"></i>Da rede</span>
+          <span><i class="lg exp"></i>Para a rede</span>
+        </div>
+      </article>
+
+      <article class="glass card ev-split">
+        <div class="ev-card-head"><span>Para onde vai a energia</span><span class="muted">hoje</span></div>
+        <div class="split-body">
+          <svg viewBox="0 0 120 120" class="donut" id="ev-donut"></svg>
+          <div class="split-list" id="ev-split"></div>
+        </div>
+      </article>
+
+      <article class="glass card ev-tip" id="ev-tip"></article>
     </div>
   </section>
 

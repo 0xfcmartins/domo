@@ -459,9 +459,33 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
 
   // Garagem 2 lugares (vazia) + carregador VE
   [-1.20, 1.20].forEach(px => addBox(p1, 2.4, 0.005, 5.20, px, 0.125, -3.80, new THREE.MeshStandardMaterial({ color: 0x6a6c70, roughness: 0.85 })));
-  anchor('wallbox_eqe', addBox(p1, 0.26, 0.38, 0.12, 2.92, 1.05, -3.60, matWhiteMatte));   // Wallbox (carregador EQE)
+  // Wallbox premium para o EQE: corpo preto lacado, frente em vidro, faixa LED de estado, cabo enrolado
+  {
+    const wb = new THREE.Group();
+    wb.position.set(W / 2 - 0.08, 0, -3.60);
+    wb.rotation.y = -Math.PI / 2;                                    // frente virada para o interior da garagem
+    const matGloss = new THREE.MeshPhysicalMaterial({ color: 0x111214, roughness: 0.22, metalness: 0.4, clearcoat: 1, clearcoatRoughness: 0.08 });
+    const body = addBox(wb, 0.30, 0.46, 0.11, 0, 1.12, 0.055, matGloss);
+    addBox(wb, 0.27, 0.42, 0.012, 0, 1.12, 0.115, new THREE.MeshPhysicalMaterial({ color: 0x1b1d21, roughness: 0.05, metalness: 0.2, clearcoat: 1 }));
+    const led = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.30, 0.01), new THREE.MeshStandardMaterial({ color: 0xbfe59a, emissive: 0xbfe59a, emissiveIntensity: 2.2 }));
+    led.position.set(0.10, 1.12, 0.124);
+    wb.add(led);
+    addBox(wb, 0.08, 0.05, 0.06, -0.06, 0.88, 0.09, matGloss);       // tomada / pistola
+    // suporte e cabo enrolado
+    addBox(wb, 0.16, 0.03, 0.10, 0, 0.72, 0.05, matSilverMetal);
+    const coil = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.016, 8, 32), matBlackMetal);
+    coil.position.set(0, 0.60, 0.07);
+    coil.castShadow = true;
+    wb.add(coil);
+    const coil2 = coil.clone();
+    coil2.position.z = 0.10;
+    coil2.scale.setScalar(0.92);
+    wb.add(coil2);
+    p1.add(wb);
+    anchor('wallbox_eqe', body);
+    sceneObjects.wallbox_eqe.led = led;
+  }
   addCamera(p1, 'camara_entrada', 2.92, 1.72, 12.30, Math.PI);                              // câmara do jardim
-  addBox(p1, 0.12, 0.04, 0.02, 2.85, 1.12, -3.60, new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 1.2 }));
 
   addLight(p1, 'luz_sala_rc', 1.2, 1.95, 3.4, 0xffdca8);
   addLight(p1, 'luz_wc_rc', 1.95, 1.75, -0.36, 0xfff3d6, 0.20, 0.08, 0.20, 2.8);
@@ -519,22 +543,10 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   const matThrow = new THREE.MeshStandardMaterial({ color: 0x8d8780, roughness: 0.95 });
   const matStone = new THREE.MeshStandardMaterial({ color: 0xcfc9c0, roughness: 0.6 });
   const matBronze = new THREE.MeshStandardMaterial({ color: 0x6f665c, roughness: 0.45, metalness: 0.5 });
-  addBox(p2, 0.06, 1.70, 2.40, W / 2 - 0.03, 0.97, 4.05, matWoodPanel);
-  addBox(p2, 0.03, 0.03, 2.40, W / 2 - 0.08, 1.80, 4.05, matWarmLed);
-  addBox(p2, 0.03, 0.85, 1.10, W / 2 - 0.08, 1.05, 4.05, matBlackGlass);
-  addBox(p2, 0.38, 0.30, 2.40, W / 2 - 0.22, 0.27, 4.05, matWalnut);
-  addBox(p2, 3.10, 0.02, 3.10, 1.15, 0.13, 3.75, matRug);                 // tapete de lã natural
-  addBox(p2, 0.96, 0.42, 3.50, -0.37, 0.35, 3.60, matSofaGrey);           // sofá principal
-  addBox(p2, 0.22, 0.40, 3.50, -0.76, 0.74, 3.60, matSofaGrey);           // costas
-  addBox(p2, 0.96, 0.26, 0.22, -0.37, 0.69, 5.24, matSofaGrey);           // braço
-  addBox(p2, 1.05, 0.42, 0.96, 0.60, 0.35, 2.33, matSofaGrey);            // chaise
-  [2.55, 3.25, 3.95, 4.65].forEach(pz => addBox(p2, 0.16, 0.36, 0.48, -0.56, 0.75, pz, matSofaGrey));
-  addBox(p2, 0.14, 0.30, 0.42, -0.56, 0.72, 4.30, matThrow);              // almofada escura
-  addBox(p2, 0.55, 0.03, 0.70, 0.55, 0.58, 2.45, matThrow);               // manta
-  addCylinder(p2, 0.42, 0.04, 1.30, 0.42, 4.05, matStone);                // mesa de centro alta (pedra)
-  addCylinder(p2, 0.04, 0.30, 1.30, 0.26, 4.05, matBronze);
-  addCylinder(p2, 0.34, 0.03, 1.55, 0.30, 4.55, matBronze);               // mesa baixa (bronze)
-  addCylinder(p2, 0.035, 0.18, 1.55, 0.20, 4.55, matBronze);
+  // Sala (ainda sem mobília): TV Samsung 85" suspensa na parede + móvel suspenso por baixo
+  addBox(p2, 0.035, 1.09, 1.89, W / 2 - 0.035, 1.38, 4.05, matBlackGlass);           // TV 85" (1,89 × 1,09 m)
+  addBox(p2, 0.01, 1.05, 1.85, W / 2 - 0.055, 1.38, 4.05, new THREE.MeshStandardMaterial({ color: 0x0a0b0d, roughness: 0.08, metalness: 0.2 }));
+  addBox(p2, 0.40, 0.30, 2.40, W / 2 - 0.21, 0.47, 4.05, matWalnut);                   // móvel suspenso
   // Cortinados leves junto ao envidraçado
   const matSheer = new THREE.MeshStandardMaterial({ color: 0xefe7db, roughness: 1, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
   [2.78, -0.02].forEach((cx, i) => {

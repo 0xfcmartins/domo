@@ -1126,3 +1126,134 @@ body.no-anim, body.no-anim * { transition: none !important; }
   .brand-name { display: none; }
   .brand { min-width: 0; }
 }
+
+/* =====================================================================
+   ENERGIA (painel sobre a maquete)
+   ===================================================================== */
+.eco-pill { cursor: pointer; transition: transform 0.12s, border-color 0.2s; }
+.eco-pill:active { transform: scale(0.97); }
+.eco-pill .pill-ic { background: rgba(191, 229, 154, 0.18); color: var(--lime); }
+
+.energy-view {
+  position: absolute;
+  top: calc(var(--edge) + var(--top-h) + var(--gap));
+  left: var(--edge);
+  right: var(--edge);
+  bottom: var(--edge);
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  touch-action: pan-y;
+  scrollbar-width: none;
+}
+.energy-view[hidden] { display: none; }
+.energy-view::-webkit-scrollbar { display: none; }
+
+body.energy-open .left-col,
+body.energy-open .right-col,
+body.energy-open .bottom-row,
+body.energy-open #labels { opacity: 0; pointer-events: none; }
+body.energy-open #canvas-container { filter: blur(2px); opacity: 0.35; transition: opacity 0.4s; }
+
+.ev-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ev-title { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ev-title h2 { font-size: 1.5rem; font-weight: 400; letter-spacing: -0.4px; text-shadow: 0 1px 10px rgba(60, 45, 30, 0.25); }
+.ev-title .muted { font-size: 0.8rem; color: rgba(255, 255, 255, 0.78); }
+.sim-chip { background: rgba(241, 200, 122, 0.18); border-color: rgba(241, 200, 122, 0.4); color: #ffe2a8; }
+
+.ev-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1.3fr 1fr 0.95fr;
+  grid-template-rows: auto 1fr auto;
+  grid-template-areas:
+    "flow flow kpis"
+    "chart chart split"
+    "chart chart tip";
+  gap: 12px;
+  min-height: 0;
+}
+.ev-flow { grid-area: flow; }
+.ev-kpis { grid-area: kpis; }
+.ev-chart { grid-area: chart; display: flex; flex-direction: column; gap: 8px; }
+.ev-split { grid-area: split; }
+.ev-tip { grid-area: tip; }
+
+.ev-card-head { display: flex; justify-content: space-between; align-items: center; font-size: 0.92rem; margin-bottom: 6px; }
+.ev-card-head .muted { font-size: 0.74rem; }
+
+/* fluxo */
+.flow-svg { width: 100%; height: auto; display: block; max-height: 250px; }
+.flow-svg .fl-track { stroke: rgba(255, 255, 255, 0.10); fill: none; stroke-linecap: round; }
+.flow-svg .fl-run { fill: none; stroke-linecap: round; stroke-dasharray: 2 14; animation: flow-run 1s linear infinite; }
+.flow-svg .fl-run.solar { stroke: var(--lime); filter: drop-shadow(0 0 4px var(--lime-glow)); }
+.flow-svg .fl-run.grid { stroke: #f1a978; }
+.flow-svg .fl-run.export { stroke: #9ed8f0; }
+.flow-svg .fl-run.use { stroke: #f7f5f2; }
+@keyframes flow-run { to { stroke-dashoffset: -16; } }
+.flow-svg .node circle { fill: rgba(255, 255, 255, 0.07); stroke: rgba(255, 255, 255, 0.22); }
+.flow-svg .node.on circle { stroke: var(--lime); fill: rgba(191, 229, 154, 0.10); }
+.flow-svg .node use { color: var(--ink); }
+.flow-svg .node.solar use { color: var(--lime); }
+.flow-svg .node text { fill: var(--ink); font-family: inherit; text-anchor: middle; }
+.flow-svg .node .n-val { font-size: 15px; font-weight: 500; }
+.flow-svg .node .n-lbl { font-size: 10.5px; fill: var(--muted); }
+
+/* KPIs */
+.ev-kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-content: start; }
+.kpi { border-radius: 16px; background: var(--glass-2); border: 1px solid var(--line); padding: 10px 12px; }
+.kpi .k-lbl { font-size: 0.7rem; color: var(--muted); }
+.kpi .k-val { font-size: 1.45rem; font-weight: 300; letter-spacing: -0.6px; margin-top: 2px; white-space: nowrap; }
+.kpi .k-val small { font-size: 0.75rem; color: var(--muted); margin-left: 2px; letter-spacing: 0; }
+.kpi.hi { background: linear-gradient(160deg, rgba(191, 229, 154, 0.22), rgba(191, 229, 154, 0.06)); border-color: rgba(191, 229, 154, 0.35); }
+.kpi .k-bar { height: 5px; border-radius: 9px; background: rgba(255, 255, 255, 0.1); margin-top: 6px; overflow: hidden; }
+.kpi .k-bar span { display: block; height: 100%; background: var(--lime); border-radius: 9px; }
+
+/* gráfico */
+.seg.mini { padding: 3px; gap: 2px; border-radius: 99px; background: rgba(0, 0, 0, 0.18); display: flex; }
+.seg.mini button { height: 30px; padding: 0 12px; border-radius: 99px; font-size: 0.78rem; color: var(--muted); }
+.seg.mini button.active { background: rgba(255, 255, 255, 0.92); color: #2b2825; font-weight: 500; }
+.ev-chart-svg { width: 100%; flex: 1; min-height: 160px; display: block; overflow: visible; }
+.ev-chart-svg text { fill: var(--faint); font-size: 10px; font-family: inherit; }
+.ev-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 0.72rem; color: var(--muted); }
+.lg { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.lg.solar { background: var(--lime); }
+.lg.load { background: var(--amber); }
+.lg.imp { background: #f1a978; opacity: 0.7; }
+.lg.exp { background: #9ed8f0; opacity: 0.8; }
+
+/* repartição */
+.split-body { display: flex; align-items: center; gap: 12px; }
+.donut { width: 112px; height: 112px; flex-shrink: 0; transform: rotate(-90deg); }
+.donut circle { fill: none; stroke-width: 14; }
+.split-list { display: flex; flex-direction: column; gap: 6px; flex: 1; font-size: 0.8rem; }
+.split-list div { display: flex; align-items: center; gap: 8px; }
+.split-list b { margin-left: auto; font-weight: 500; }
+.split-list .sw { width: 10px; height: 10px; border-radius: 3px; }
+
+/* sugestão */
+.ev-tip { display: flex; gap: 12px; align-items: center; }
+.ev-tip .tip-ic { width: 42px; height: 42px; border-radius: 14px; display: grid; place-items: center; background: rgba(191, 229, 154, 0.18); color: var(--lime); flex-shrink: 0; }
+.ev-tip .tip-ic.warn { background: rgba(241, 200, 122, 0.2); color: var(--amber); }
+.ev-tip b { font-weight: 500; font-size: 0.9rem; }
+.ev-tip p { font-size: 0.75rem; color: var(--muted); margin-top: 2px; }
+
+@media (orientation: portrait) {
+  .ev-grid {
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto auto auto auto;
+    grid-template-areas: "flow flow" "kpis kpis" "chart chart" "split tip";
+  }
+  .ev-chart-svg { min-height: 220px; }
+  .ev-kpis { grid-template-columns: repeat(3, 1fr); }
+}
+
+@media (prefers-reduced-motion: reduce) { .flow-svg .fl-run { animation: none; } }
+
+/* fluxo de energia ocupa o cartão; tick labels com unidade precisam de margem */
+.ev-flow { display: flex; flex-direction: column; min-height: 0; }
+.flow-svg { flex: 1; width: 100%; height: 100%; max-height: none; min-height: 220px; }
+.ev-chart-svg { overflow: visible; padding-left: 14px; }
+.floor-btn { white-space: nowrap; }
