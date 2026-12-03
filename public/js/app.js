@@ -60,7 +60,9 @@ const scene = new THREE.Scene();
 // ---------------------------------------------------------------------------
 const qs = new URLSearchParams(window.location.search);
 const isTouch = window.matchMedia('(pointer: coarse)').matches;
-const LOW = qs.get('quality') === 'low' || (qs.get('quality') !== 'high' && (isTouch || (navigator.hardwareConcurrency || 8) <= 4));
+const storedQuality = (() => { try { return JSON.parse(localStorage.getItem('domo.settings') || '{}').quality; } catch { return null; } })();
+const wantQ = qs.get('quality') || (storedQuality && storedQuality !== 'auto' ? storedQuality : null);
+const LOW = wantQ === 'low' || (wantQ !== 'high' && (isTouch || (navigator.hardwareConcurrency || 8) <= 4));
 document.body.classList.toggle('low-power', LOW);
 
 const camera = new THREE.PerspectiveCamera(36, window.innerWidth / window.innerHeight, 0.1, 150);
@@ -172,7 +174,12 @@ let freeRect = { l: 0, t: 0, r: window.innerWidth, b: window.innerHeight };
 function computeFreeRect() {
   const w = window.innerWidth;
   const h = window.innerHeight;
-  const box = sel => document.querySelector(sel)?.getBoundingClientRect();
+  const box = sel => {
+    const el = document.querySelector(sel);
+    if (!el || el.offsetParent === null) return null;          // escondido nas definições
+    const r = el.getBoundingClientRect();
+    return r.width > 0 ? r : null;
+  };
   const top = box('.topbar');
   const left = box('.left-col');
   const right = box('.right-col');
@@ -261,11 +268,13 @@ async function syncBackend() {
     const remote = await res.json();
     state = remote;
     backendOnline = true;
+    reapplyEnergySim();
     updateAll();
 
     const ev = new EventSource('/api/events');
     ev.onmessage = (msg) => {
       state = JSON.parse(msg.data);
+      reapplyEnergySim();
       updateAll();
     };
   } catch {
@@ -341,7 +350,7 @@ window.toggleActiveAC = () => {
 
 window.toggleRoof = () => {
   showRoof = !showRoof;
-  document.getElementById('roof-toggle').classList.toggle('active', showRoof);
+  document.getElementById('roof-toggle')?.classList.toggle('active', showRoof);
   roofGroup.visible = showRoof;
   invalidateShadows();
   if (showRoof && activeFloor !== 'all') selectFloor('all');
@@ -381,11 +390,13 @@ function startFloorAnim(mode, instant) {
   const visibleNow = [1, 2, 3].filter(p => floorGroups[p].visible);
   const prev = visibleNow.length > 1 ? 'all' : String(visibleNow[0] ?? mode);
   const tracks = [];
-  const add = (p, fromY, toY, endVisible, delay = 0) => {
+  // fromS/toS: escala vertical (crescer/encolher a partir do chão) — evita aparecer/desaparecer de repente
+  const add = (p, fromY, toY, endVisible, delay = 0, fromS = 1, toS = 1, durF = 1) => {
     const g = floorGroups[p];
-    if (endVisible || fromY !== toY) g.visible = true;
+    g.visible = true;
     g.position.y = fromY;
-    tracks.push({ g, fromY, toY, endVisible, delay });
+    g.scale.y = fromS;
+    tracks.push({ g, fromY, toY, endVisible, delay, fromS, toS, durF });
   };
   [1, 2, 3].forEach((p, i) => {
     const g = floorGroups[p];
@@ -394,37 +405,57 @@ function startFloorAnim(mode, instant) {
       const toY = FLOOR_Y_ALL[p];
       if (prev === 'all') add(p, y, toY, true);
       else if (p === Number(prev)) add(p, y, toY, true);                 // o piso atual sobe para a pilha
-      else if (p < Number(prev)) add(p, toY, toY, true);                  // os de baixo já estão no lugar
+      else if (p < Number(prev)) add(p, toY, toY, true, 320, 0.02, 1);    // os de baixo crescem depois de o atual passar
       else add(p, toY + 5 + i * 1.2, toY, true, (p - Number(prev)) * 110); // os de cima caem em cascata
       return;
     }
     const m = Number(mode);
     if (prev === 'all') {
-      if (p === m) add(p, y, 0, true);                                    // desce até ao chão (os de baixo já sumiram)
-      else if (p < m) { g.visible = false; }
+      if (p === m) add(p, y, 0, true);                                    // desce até ao chão
+      else if (p < m) add(p, y, y, false, 0, 1, 0.02, 0.45);              // os de baixo encolhem para dar lugar
       else add(p, y, y + 8, false);                                       // os de cima levantam e saem
     } else {
       const a = Number(prev);
-      if (p === m && m > a) add(p, 3.5, 0, true);                         // subir: o novo cai de cima
+      if (p === m && m > a) add(p, 3.5, 0, true, 160);                    // subir: o novo cai de cima
       else if (p === m) add(p, 0, 0, true);                               // descer: já está no lugar, é revelado
       else if (p === a && m < a) add(p, y, y + 8, false);                 // descer: o atual levanta e sai
+      else if (p === a) add(p, y, y, false, 0, 1, 0.02, 0.4);             // subir: o atual encolhe para o chão
       else g.visible = false;
     }
   });
-  roofSlab.visible = false;
-  floorAnim = { tracks, t0: performance.now(), dur: 650, mode };
+
+  // Paredes: entre "cortadas" (1,15 m) e "inteiras" (3,10 m) a crescer/encolher em vez de saltar
+  const CUT = 1.15 / 3.1;
+  const toAll = mode === 'all' && prev !== 'all';
+  const fromAll = mode !== 'all' && prev === 'all';
+  [1, 2, 3].forEach(p => {
+    const ex = exteriors[p];
+    if (toAll || fromAll) { ex.full.visible = true; ex.cut.visible = false; }
+    else { ex.full.visible = mode === 'all'; ex.cut.visible = mode !== 'all'; ex.full.scale.y = 1; }
+  });
+  // Cobertura: sai por cima ao deixar a casa completa; desce por último ao voltar
+  roofSlab.visible = mode === 'all' || fromAll;
+  const roofFrom = toAll ? 7 : roofSlab.position.y;
+  const roofTo = mode === 'all' ? 0 : fromAll ? 9 : roofSlab.position.y;
+
+  document.body.classList.add('floor-anim');
+  floorAnim = { tracks, t0: performance.now(), dur: 650, mode, toAll, fromAll, CUT, roofFrom, roofTo };
   if (instant) finishFloorAnim();
 }
-function syncRoofToFloor3() {
-  const dy = floorGroups[3].position.y - FLOOR_Y_ALL[3];
-  roofSlab.position.y = dy;
-  roofGroup.position.y = dy;
-}
 function finishFloorAnim() {
-  floorAnim.tracks.forEach(tr => { tr.g.position.y = tr.toY; tr.g.visible = tr.endVisible; });
-  roofSlab.visible = floorAnim.mode === 'all';
-  syncRoofToFloor3();
+  const fa = floorAnim;
+  fa.tracks.forEach(tr => { tr.g.position.y = tr.toY; tr.g.scale.y = 1; tr.g.visible = tr.endVisible; });
+  [1, 2, 3].forEach(p => {
+    const ex = exteriors[p];
+    ex.full.scale.y = 1;
+    ex.full.visible = fa.mode === 'all';
+    ex.cut.visible = fa.mode !== 'all';
+  });
+  roofSlab.visible = fa.mode === 'all';
+  roofSlab.position.y = 0;
+  roofGroup.position.y = 0;
   floorAnim = null;
+  document.body.classList.remove('floor-anim');
   invalidateShadows();
 }
 // Depuração: ?from=1&to=all&animt=0.4 congela a transição a 40% (para screenshots)
@@ -433,12 +464,26 @@ function stepFloorAnim(now) {
   if (ANIM_FREEZE !== null) now = floorAnim.t0 + ANIM_FREEZE * (floorAnim.dur + 220);
   const ease = x => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
   let done = true;
-  floorAnim.tracks.forEach(tr => {
-    const k = THREE.MathUtils.clamp((now - floorAnim.t0 - tr.delay) / floorAnim.dur, 0, 1);
+  const fa = floorAnim;
+  fa.tracks.forEach(tr => {
+    const k = THREE.MathUtils.clamp((now - fa.t0 - tr.delay) / (fa.dur * tr.durF), 0, 1);
     if (k < 1) done = false;
     tr.g.position.y = tr.fromY + (tr.toY - tr.fromY) * ease(k);
+    tr.g.scale.y = tr.fromS + (tr.toS - tr.fromS) * ease(k);
+    // quase espalmado parece uma "panqueca": esconde até ter altura legível
+    if (tr.fromS !== 1 || tr.toS !== 1) tr.g.visible = tr.g.scale.y > 0.12;
   });
-  if (floorAnim.mode === 'all') { roofSlab.visible = true; syncRoofToFloor3(); }
+  // paredes a crescer (entrar na casa completa) ou a encolher (sair dela)
+  const kw = ease(THREE.MathUtils.clamp((now - fa.t0) / fa.dur, 0, 1));
+  if (fa.toAll || fa.fromAll) {
+    const sy = fa.toAll ? fa.CUT + (1 - fa.CUT) * kw : 1 - (1 - fa.CUT) * kw;
+    [1, 2, 3].forEach(p => { exteriors[p].full.scale.y = sy; });
+  }
+  // cobertura: ao entrar desce no fim (atraso), ao sair sobe logo
+  const kr = fa.toAll ? ease(THREE.MathUtils.clamp((now - fa.t0 - 260) / fa.dur, 0, 1)) : kw;
+  if (fa.toAll && kr < 1) done = false;
+  roofSlab.position.y = fa.roofFrom + (fa.roofTo - fa.roofFrom) * kr;
+  roofGroup.position.y = roofSlab.position.y;
   if (done && ANIM_FREEZE === null) finishFloorAnim();
   else invalidateShadows();
 }
@@ -459,14 +504,12 @@ function selectFloor(mode, { fly: doFly = true, instant = false } = {}) {
 
   // Vista "Todos": casa completa (paredes à altura real, cobertura, empena poente semitransparente)
   [1, 2, 3].forEach(p => {
-    exteriors[p].cut.visible = mode !== 'all';
-    exteriors[p].full.visible = mode === 'all';
   });
 
   if (mode !== 'all') {
     showRoof = false;
     roofGroup.visible = false;
-    document.getElementById('roof-toggle').classList.remove('active');
+    document.getElementById('roof-toggle')?.classList.remove('active');
   }
   startFloorAnim(mode, instant || qs.get('anim') === '0');
   if (doFly || instant) flyTo(VIEWS[mode].pos, VIEWS[mode].target, instant);
@@ -636,7 +679,7 @@ function updateAll() {
   if (energySim) loadW = Math.round(energySim.snap.loadW);
   const onFloor = ([, d]) => activeFloor === 'all' || d.floor === activeFloor;
   const real = devs.filter(([, d]) => !d.planned).filter(onFloor);
-  const planned = devs.filter(([, d]) => d.planned).filter(onFloor);
+  const planned = typeof settings !== 'undefined' && !settings.planned ? [] : devs.filter(([, d]) => d.planned).filter(onFloor);
   const shown = real.length;
   const onCount = real.filter(([, d]) => d.state && !d.offline && !READONLY.has(d.type)).length;
   real.forEach(([key, d]) => grid.appendChild(deviceTile(key, d)));
@@ -680,6 +723,7 @@ LABELS.forEach(L => {
 });
 function updateLabelContent() {
   LABELS.forEach(L => {
+    if (L.pet) { L.textEl.innerHTML = L.text(); return; }
     const d = L.key ? state.devices[L.key] : null;
     if (L.key && !d) return;
     L.textEl.innerHTML = L.text(d);
@@ -1073,6 +1117,7 @@ function updateAmbientText() {
 function enterAmbient() {
   if (ambient) return;
   closeEnergy();
+  closePets();
   ambient = true;
   updateAmbientText();
   document.body.classList.add('ambient');
@@ -1096,7 +1141,8 @@ function exitAmbient() {
 }
 function resetIdle() {
   clearTimeout(idleTimer);
-  idleTimer = setTimeout(enterAmbient, IDLE_MS);
+  const ms = qs.get('idle') ? IDLE_MS : typeof settings !== 'undefined' ? settings.idleMin * 60000 : IDLE_MS;
+  if (ms > 0) idleTimer = setTimeout(enterAmbient, ms);
 }
 window.addEventListener('pointerdown', (e) => {
   if (ambient) {
@@ -1139,11 +1185,18 @@ function refreshEnergySim() {
   // alimenta o resto do dashboard (cartão "Energia Hoje", pastilha do topo, modo ambiente)
   const hourly = [];
   for (let h = 0; h < 24; h++) hourly.push(profile.load.slice(h * 4, h * 4 + 4).reduce((a, w) => a + w, 0) / 4000);
-  state.energy.history = hourly;
-  state.energy.todayKwh = snap.solarKwh;
-  state.energy.simulated = true;
+  energySim.hourly = hourly;
+  reapplyEnergySim();
   updateAll();
   if (document.body.classList.contains('energy-open')) renderEnergyView();
+}
+
+// o estado vindo do servidor não traz a simulação: volta a aplicá-la
+function reapplyEnergySim() {
+  if (!energySim || !state.energy) return;
+  state.energy.history = energySim.hourly;
+  state.energy.todayKwh = energySim.snap.solarKwh;
+  state.energy.simulated = true;
 }
 
 function soFar(profile, idx) {
@@ -1312,6 +1365,358 @@ document.querySelectorAll('#ev-range button').forEach(b => b.addEventListener('c
 refreshEnergySim();
 setInterval(refreshEnergySim, 60 * 1000);
 
+// ---------------------------------------------------------------------------
+// ANIMAIS (simulado até haver Frigate/câmaras Tapo e Petkit ligados ao Home Assistant)
+// Simba e Snow (gatos), Vicky e Lucky (cães). Lucky: Spitz alemão médio, dourado.
+// ---------------------------------------------------------------------------
+const PETS = [
+  { id: 'simba', name: 'Simba', species: 'gato', breed: 'Persa', color: '#e9bd6c', kg: 5.2 },
+  { id: 'snow', name: 'Snow', species: 'gato', breed: 'Persa', color: 'linear-gradient(135deg,#f4f4f2 55%,#2a2828 56%)', kg: 4.1 },
+  { id: 'vicky', name: 'Vicky', species: 'cão', breed: 'Spitz anão', color: '#2b2829', ink: '#fff' },
+  { id: 'lucky', name: 'Lucky', species: 'cão', breed: 'Spitz alemão médio', color: '#e2ad5c' }
+];
+// Locais (coordenadas do piso; y = chão). Gatos só na varanda traseira e lavandaria do piso 2;
+// Lucky sempre no jardim; Vicky anda pela casa.
+const PLACES = {
+  jardimA: { floor: '1', label: 'Jardim', pos: [0.9, 0.08, 9.6], cam: true },
+  jardimB: { floor: '1', label: 'Jardim (junto ao muro)', pos: [2.2, 0.08, 11.4], cam: true },
+  jardimC: { floor: '1', label: 'Jardim (à porta)', pos: [-0.6, 0.08, 7.7], cam: true },
+  salaRC: { floor: '1', label: 'Sala comum', pos: [1.4, 0.13, 3.4] },
+  hall: { floor: '1', label: 'Hall', pos: [-1.5, 0.13, 5.4] },
+  salaP2: { floor: '2', label: 'Sala', pos: [1.0, 0.15, 4.6] },
+  cozinha: { floor: '2', label: 'Cozinha', pos: [0.9, 0.13, -2.6] },
+  lavandaria: { floor: '2', label: 'Lavandaria', pos: [-2.0, 0.15, -5.1] },
+  varanda: { floor: '2', label: 'Varanda traseira', pos: [1.2, 0.15, -7.15] },
+  varandaB: { floor: '2', label: 'Varanda traseira', pos: [-0.6, 0.15, -7.15] }
+};
+function petsAt(h) {
+  const slot = Math.floor(h * 2);                       // muda de sítio a cada 30 min
+  const garden = ['jardimA', 'jardimB', 'jardimC'];
+  const house = ['salaRC', 'hall', 'salaP2', 'cozinha', 'salaRC', 'hall'];
+  const catSpots = ['varanda', 'lavandaria', 'varandaB', 'lavandaria'];
+  return {
+    lucky: garden[slot % garden.length],
+    vicky: h >= 22 || h < 7 ? 'salaRC' : house[slot % house.length],
+    simba: catSpots[slot % catSpots.length],
+    snow: catSpots[(slot + 1) % catSpots.length] === catSpots[slot % catSpots.length] ? 'lavandaria' : catSpots[(slot + 1) % catSpots.length]
+  };
+}
+const fmtHM = h => `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
+function simHour() {
+  if (qs.get('hour') !== null) return Number(qs.get('hour'));
+  const d = new Date();
+  return d.getHours() + d.getMinutes() / 60;
+}
+
+// Miniaturas 3D (estilizadas): Spitz (Lucky dourado médio, Vicky preta anã) e Persas (Simba amarelo, Snow branco/preto)
+const petAnchors = {};
+function petMesh(group, geo, mat, x, y, z, sx = 1, sy = 1, sz = 1) {
+  const o = new THREE.Mesh(geo, mat);
+  o.position.set(x, y, z);
+  o.scale.set(sx, sy, sz);
+  o.castShadow = true;
+  group.add(o);
+  return o;
+}
+const SPH = new THREE.SphereGeometry(1, 18, 14);
+const mat = c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.95 });
+const matEye = new THREE.MeshStandardMaterial({ color: 0x141010, roughness: 0.4 });
+function buildSpitz(body, chest, scale) {
+  const g = new THREE.Group();
+  const mb = mat(body);
+  const mc = mat(chest);
+  petMesh(g, SPH, mb, 0, 0.24, 0, 0.23, 0.17, 0.17);              // corpo
+  petMesh(g, SPH, mc, 0.17, 0.30, 0, 0.12, 0.16, 0.16);           // juba/peito
+  petMesh(g, SPH, mb, 0.26, 0.42, 0, 0.11, 0.11, 0.11);           // cabeça
+  petMesh(g, SPH, mc, 0.36, 0.39, 0, 0.06, 0.04, 0.045);          // focinho
+  petMesh(g, SPH, matEye, 0.42, 0.40, 0, 0.018, 0.018, 0.018);    // nariz
+  [-1, 1].forEach(sd => {
+    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.09, 10), mb);
+    ear.position.set(0.24, 0.53, sd * 0.055);
+    ear.castShadow = true;
+    g.add(ear);
+    petMesh(g, SPH, matEye, 0.33, 0.45, sd * 0.045, 0.014, 0.014, 0.014);
+    [0.12, -0.12].forEach(lx => petMesh(g, new THREE.CylinderGeometry(0.03, 0.03, 0.14, 8), mc, lx, 0.07, sd * 0.08));
+  });
+  const tail = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.045, 8, 16, Math.PI * 1.4), mb);
+  tail.position.set(-0.2, 0.40, 0);
+  tail.rotation.set(0, Math.PI / 2, 0.6);
+  tail.castShadow = true;
+  g.add(tail);
+  g.scale.setScalar(scale);
+  return g;
+}
+function buildPersian(base, patch) {
+  const g = new THREE.Group();
+  const mb = mat(base);
+  const mp = patch ? mat(patch) : mb;
+  petMesh(g, SPH, mb, 0, 0.17, 0, 0.19, 0.14, 0.14);              // corpo fofo
+  petMesh(g, SPH, mp, -0.06, 0.22, 0, 0.12, 0.10, 0.13);          // dorso (malha na Snow)
+  petMesh(g, SPH, mp, 0.17, 0.27, 0, 0.11, 0.105, 0.115);         // cabeça redonda
+  petMesh(g, SPH, mb, 0.25, 0.25, 0, 0.04, 0.035, 0.05);          // cara achatada
+  petMesh(g, SPH, matEye, 0.275, 0.25, 0, 0.012, 0.012, 0.012);   // nariz
+  [-1, 1].forEach(sd => {
+    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.05, 8), mp);
+    ear.position.set(0.15, 0.37, sd * 0.06);
+    ear.rotation.x = sd * 0.35;
+    ear.castShadow = true;
+    g.add(ear);
+    petMesh(g, SPH, new THREE.MeshStandardMaterial({ color: 0xc58a2c, roughness: 0.3 }), 0.25, 0.29, sd * 0.04, 0.014, 0.014, 0.014);
+  });
+  petMesh(g, SPH, mp, -0.22, 0.18, 0.06, 0.14, 0.05, 0.05).rotation.y = 0.5;   // cauda farta
+  return g;
+}
+const PET_MODELS = {
+  lucky: () => buildSpitz(0xe2ad5c, 0xf3dfb8, 1.0),
+  vicky: () => buildSpitz(0x221f20, 0x3a3536, 0.68),
+  simba: () => buildPersian(0xe9bd6c),
+  snow: () => buildPersian(0xf4f4f2, 0x2a2828)
+};
+PETS.forEach(p => {
+  const a = new THREE.Object3D();
+  floorGroups[1].add(a);
+  const m = PET_MODELS[p.id]();
+  m.rotation.y = -Math.PI / 2.6;
+  a.add(m);
+  petAnchors[p.id] = a;
+  sceneObjects[`pet_${p.id}`] = { mesh: a };
+});
+
+let petLoc = petsAt(simHour());
+function placePets() {
+  petLoc = petsAt(simHour());
+  PETS.forEach(p => {
+    const pl = PLACES[petLoc[p.id]];
+    const a = petAnchors[p.id];
+    const fg = floorGroups[Number(pl.floor)];
+    if (a.parent !== fg) fg.add(a);
+    a.position.set(...pl.pos);
+    // pequeno afastamento quando dois animais estão no mesmo sítio
+    const same = PETS.filter(q => petLoc[q.id] === petLoc[p.id]);
+    const k = same.findIndex(q => q.id === p.id);
+    a.position.x += k * 0.5;
+  });
+  invalidateShadows();
+}
+
+// Etiquetas dos animais no 3D
+PETS.forEach(p => {
+  const L = {
+    id: `pet-${p.id}`, key: `pet_${p.id}`, pet: true, icon: 'i-paw', dy: 0.9,
+    get floors() { return ['all', PLACES[petLoc[p.id]].floor]; },
+    text: () => `<b>${p.name}</b><span>${PLACES[petLoc[p.id]].label}</span>`
+  };
+  const el = document.createElement('button');
+  el.className = 'tag pet';
+  el.innerHTML = `<span class="tag-ic"><svg><use href="#i-paw"/></svg></span><span class="tag-text"></span>`;
+  el.onclick = () => focusPet(p.id);
+  labelLayer.appendChild(el);
+  L.el = el;
+  L.textEl = el.querySelector('.tag-text');
+  LABELS.push(L);
+});
+
+function focusPet(id) {
+  closePets();
+  const pl = PLACES[petLoc[id]];
+  if (activeFloor !== pl.floor) selectFloor(pl.floor, { fly: false });
+  const t = new THREE.Vector3(...pl.pos).add(new THREE.Vector3(0, 0.3, 0));
+  flyTo(t.clone().add(new THREE.Vector3(-3.0, 3.0, 4.0)), t);
+}
+
+// Painel
+function renderPets() {
+  const h = simHour();
+  document.getElementById('pv-pets').innerHTML = PETS.map(p => {
+    const pl = PLACES[petLoc[p.id]];
+    const since = Math.max(0.1, (h % 3) + 0.2);
+    const meta = p.species === 'gato'
+      ? `${p.kg.toFixed(1).replace('.', ',')} kg · Petkit`
+      : pl.cam ? 'Visto pela câmara do jardim' : 'Dentro de casa';
+    return `<button class="glass pet-card" data-pet="${p.id}">
+      <span class="pet-ava" style="background:${p.color};color:${p.ink || '#23261f'}">${p.name[0]}<span class="sp"><svg><use href="#i-paw"/></svg></span></span>
+      <span>
+        <div class="pet-name">${p.name}</div>
+        <div class="pet-loc"><span class="dot"></span>${pl.label}</div>
+        <div class="pet-meta">${p.breed ? `${p.breed} · ` : ''}${meta} · há ${Math.round(since * 60)} min</div>
+      </span>
+    </button>`;
+  }).join('');
+  document.querySelectorAll('.pet-card').forEach(b => { b.onclick = () => focusPet(b.dataset.pet); });
+
+  // Câmara do jardim (enquadramento simulado com caixa de deteção)
+  const frame = document.getElementById('pv-cam-frame');
+  const luckyIn = PLACES[petLoc.lucky].cam;
+  const vickyIn = false;   // a Vicky fica dentro de casa
+  const dog = (x, y, s, color, label) => `
+    <div class="bbox" style="left:${x}%;top:${y}%;width:${16 * s}%;height:${24 * s}%"><span>${label}</span></div>
+    <svg class="dog" viewBox="0 0 60 44" style="left:${x + 1.5}%;top:${y + 3}%;width:${13 * s}%;height:${19 * s}%">
+      <ellipse cx="28" cy="26" rx="18" ry="11" fill="${color}"/><circle cx="44" cy="16" r="9" fill="${color}"/>
+      <path d="M40 9 l3-8 4 7z M47 9 l4-7 1 9z" fill="${color}"/><path d="M11 22 c-9-8-2-18 6-10" stroke="${color}" stroke-width="7" fill="none" stroke-linecap="round"/>
+      <rect x="16" y="32" width="4" height="10" fill="${color}"/><rect x="34" y="32" width="4" height="10" fill="${color}"/><circle cx="51" cy="17" r="1.6" fill="#1d1611"/>
+    </svg>`;
+  frame.innerHTML = `<div class="wall"></div><span class="rec"><i></i>AO VIVO · simulado</span>
+    ${luckyIn ? dog(44, 50, 1, '#e2ad5c', 'Lucky · cão 94%') : ''}
+    ${vickyIn ? dog(16, 56, 0.85, '#c9a58a', 'cão 88%') : ''}
+    <span class="note">${luckyIn || vickyIn ? 'Frigate · deteção local' : 'Sem animais no jardim'}</span>`;
+  document.getElementById('pv-cam-time').textContent = fmtHM(h);
+
+  // Linha do tempo de deteções (por hora)
+  const counts = [];
+  for (let hr = 0; hr < 24; hr++) {
+    const pl = petsAt(hr + 0.5);
+    counts.push(hr <= h && hr >= 7 && hr <= 21 ? 1 + ((hr * 7) % 5) : 0);   // o Lucky passa o dia no jardim
+  }
+  const max = Math.max(1, ...counts);
+  document.getElementById('pv-cam-count').textContent = `${counts.reduce((a, b) => a + b, 0)} deteções`;
+  document.getElementById('pv-timeline').innerHTML = counts.map((c, i) =>
+    `<rect x="${i * 20 + 2}" y="${52 - (c / max) * 44}" width="16" height="${(c / max) * 44}" rx="3" fill="${c ? '#e2ad5c' : 'rgba(255,255,255,0.08)'}"/>`
+  ).join('') + [0, 6, 12, 18].map(hr => `<text x="${hr * 20 + 2}" y="68">${hr}h</text>`).join('');
+
+  // Petkit
+  const visits = { simba: Math.min(4, 1 + Math.floor(h / 6)), snow: Math.min(3, Math.floor(h / 8) + (h > 8 ? 1 : 0)) };
+  const waste = Math.min(95, 22 + Math.round(h * 2.6));
+  document.getElementById('pv-litter').innerHTML = PETS.filter(p => p.species === 'gato').map(p => `
+    <div class="litter-row">
+      <span class="pet-ava" style="background:${p.color};color:${p.ink || '#23261f'}">${p.name[0]}</span>
+      <div><b>${p.name}</b><div class="pet-meta">peso ${p.kg.toFixed(1).replace('.', ',')} kg · estável</div></div>
+      <div class="lv"><b>${visits[p.id]}</b> idas hoje</div>
+    </div>`).join('') + `
+    <div class="litter-status">
+      <span class="chip">Areia 68%</span>
+      <span class="chip" style="${waste > 75 ? 'color:var(--amber)' : ''}">Caixote ${waste}%</span>
+      <span class="chip">Última limpeza ${fmtHM(Math.max(0, h - 0.6))}</span>
+    </div>`;
+
+  // Alertas
+  const alerts = [];
+  if (luckyIn) alerts.push({ ok: true, t: 'Lucky está no jardim', p: 'A câmara do jardim está a acompanhá-lo.' });
+  if (waste > 75) alerts.push({ t: 'Caixote do Petkit quase cheio', p: `${waste}% — convém esvaziar hoje.` });
+  if (state.devices.portao_garagem?.state && (luckyIn || vickyIn)) alerts.push({ t: 'Portão da garagem aberto', p: 'Há cães cá fora — confirma que não saem.' });
+  alerts.push({ ok: true, t: 'Portão do jardim', p: 'Sem sensor ainda — um sensor de contacto avisa se ficar aberto.' });
+  document.getElementById('pv-alert-count').textContent = `${alerts.filter(a => !a.ok).length} por ver`;
+  document.getElementById('pv-alerts').innerHTML = alerts.map(a => `
+    <div class="alert-row"><span class="a-ic ${a.ok ? 'ok' : ''}"><svg><use href="#${a.ok ? 'i-paw' : 'i-bolt'}"/></svg></span>
+      <div><b>${a.t}</b><p>${a.p}</p></div></div>`).join('');
+}
+function openPets() {
+  closeEnergy();
+  document.body.classList.add('pets-open');
+  document.getElementById('pets-open').classList.add('active');
+  document.getElementById('pets-view').hidden = false;
+  renderPets();
+}
+function closePets() {
+  document.body.classList.remove('pets-open');
+  document.getElementById('pets-open').classList.remove('active');
+  document.getElementById('pets-view').hidden = true;
+  requestRender();
+}
+document.getElementById('pets-open').addEventListener('click', () => (document.body.classList.contains('pets-open') ? closePets() : openPets()));
+document.getElementById('pets-close').addEventListener('click', closePets);
+document.querySelectorAll('.floor-btn').forEach(b => b.addEventListener('click', closePets));
+document.getElementById('energy-open').addEventListener('click', closePets);
+placePets();
+setInterval(() => {
+  placePets();
+  updateLabelContent();
+  if (document.body.classList.contains('pets-open')) renderPets();
+  requestRender();
+}, 60 * 1000);
+
+// ---------------------------------------------------------------------------
+// DEFINIÇÕES (⚙️): mostrar/ocultar elementos + preferências, guardadas neste tablet (localStorage)
+// ---------------------------------------------------------------------------
+const SETTINGS_KEY = 'domo.settings';
+const SETTINGS_DEFAULT = {
+  roof: false, labels: true, petLabels: true, petModels: true,
+  cardEnergy: true, cardClimate: true, cardScenes: true, planned: true, weatherPill: true,
+  ao: true, quality: 'auto', idleMin: 3
+};
+var settings = (() => {   // var: pode ser consultado (como undefined) antes desta linha correr
+  try { return { ...SETTINGS_DEFAULT, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; } catch { return { ...SETTINGS_DEFAULT }; }
+})();
+function saveSettings() {
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* modo privado: fica só nesta sessão */ }
+}
+const SETTINGS_UI = [
+  { group: 'Mostrar no 3D' },
+  { k: 'roof', label: 'Painéis solares na cobertura' },
+  { k: 'labels', label: 'Etiquetas dos dispositivos' },
+  { k: 'petLabels', label: 'Etiquetas dos animais' },
+  { k: 'petModels', label: 'Animais em miniatura' },
+  { group: 'Mostrar no ecrã' },
+  { k: 'cardEnergy', label: 'Cartão Energia Hoje' },
+  { k: 'cardClimate', label: 'Cartão Clima & Conforto' },
+  { k: 'cardScenes', label: 'Cenas' },
+  { k: 'planned', label: 'Dispositivos planeados' },
+  { k: 'weatherPill', label: 'Meteorologia na barra de topo' },
+  { group: 'Desempenho e ecrã' },
+  { k: 'ao', label: 'Oclusão ambiente (qualidade em repouso)' },
+  { k: 'quality', label: 'Qualidade', options: [['auto', 'Auto'], ['low', 'Leve'], ['high', 'Alta']], note: 'aplica ao recarregar' },
+  { k: 'idleMin', label: 'Modo ambiente após', options: [[1, '1 min'], [3, '3 min'], [5, '5 min'], [10, '10 min'], [0, 'Nunca']] }
+];
+
+function applySettings() {
+  const b = document.body;
+  b.classList.toggle('hide-dev-labels', !settings.labels);
+  b.classList.toggle('hide-pet-labels', !settings.petLabels);
+  b.classList.toggle('hide-card-energy', !settings.cardEnergy);
+  b.classList.toggle('hide-card-climate', !settings.cardClimate);
+  b.classList.toggle('hide-scenes', !settings.cardScenes);
+  b.classList.toggle('hide-wx', !settings.weatherPill);
+  Object.values(petAnchors).forEach(a => a.children.forEach(c => { c.visible = settings.petModels; }));
+  if (settings.roof !== showRoof) window.toggleRoof();
+  if (gtaoPass) gtaoPass.enabled = settings.ao;
+  resetIdle();
+  updateFraming();
+  updateAll();
+  invalidateShadows();
+}
+
+function renderSettings() {
+  const el = document.getElementById('settings-list');
+  el.innerHTML = SETTINGS_UI.map(it => {
+    if (it.group) return `<div class="set-group">${it.group}</div>`;
+    if (it.options) {
+      return `<div class="set-row"><span>${it.label}${it.note ? `<small>${it.note}</small>` : ''}</span>
+        <div class="seg mini">${it.options.map(([v, t]) => `<button data-k="${it.k}" data-v="${v}" class="${String(settings[it.k]) === String(v) ? 'active' : ''}">${t}</button>`).join('')}</div></div>`;
+    }
+    return `<button class="set-row set-toggle ${settings[it.k] ? 'on' : ''}" data-k="${it.k}"><span>${it.label}</span><span class="toggle"></span></button>`;
+  }).join('') + '<button class="set-reset" id="settings-reset">Repor predefinições</button>';
+  el.querySelectorAll('.set-toggle').forEach(b => {
+    b.onclick = () => { settings[b.dataset.k] = !settings[b.dataset.k]; saveSettings(); applySettings(); renderSettings(); };
+  });
+  el.querySelectorAll('.seg.mini button').forEach(b => {
+    b.onclick = () => {
+      const v = b.dataset.v;
+      settings[b.dataset.k] = isNaN(Number(v)) ? v : Number(v);
+      saveSettings();
+      applySettings();
+      renderSettings();
+    };
+  });
+  document.getElementById('settings-reset').onclick = () => {
+    Object.assign(settings, SETTINGS_DEFAULT);
+    saveSettings();
+    applySettings();
+    renderSettings();
+  };
+}
+function toggleSettings(force) {
+  const p = document.getElementById('settings-panel');
+  const open = force ?? p.hidden;
+  p.hidden = !open;
+  document.getElementById('settings-open').classList.toggle('active', open);
+  if (open) renderSettings();
+}
+document.getElementById('settings-open').addEventListener('click', (e) => { e.stopPropagation(); toggleSettings(); });
+window.addEventListener('pointerdown', (e) => {
+  const p = document.getElementById('settings-panel');
+  if (!p.hidden && !p.contains(e.target) && !e.target.closest('#settings-open')) toggleSettings(false);
+});
+applySettings();
+
 // Permite abrir diretamente um piso: ?floor=1|2|3|all  e  ?roof=1
 const params = qs;
 updateFraming();
@@ -1341,7 +1746,9 @@ if (params.get('stats')) setTimeout(() => {
 if (params.get('cam')) { const c = params.get('cam').split(',').map(Number); flyTo(c.slice(0, 3), c.slice(3, 6), true); }   // depuração: ?cam=x,y,z,tx,ty,tz
 if (params.get('view') === 'top') flyTo([0, 26, -0.01], [0, 0, 0], true);   // planta (validação), jardim em cima como na planta
 if (params.get('roof') === '1') window.toggleRoof();
-if (params.get('energy') === '1') openEnergy();   // abrir já o painel de energia
+if (params.get('energy') === '1') openEnergy();
+if (params.get('pets') === '1') openPets();
+if (params.get('settings') === '1') toggleSettings(true);   // abrir já as definições             // abrir já o painel dos animais   // abrir já o painel de energia
 if (params.get('ambient') === '1') { document.body.classList.add('no-anim'); enterAmbient(); }   // pré-visualizar o modo ambiente
 syncBackend();
 animate();

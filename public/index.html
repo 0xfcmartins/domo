@@ -8,6 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Garden Prestige • Casa E</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 12.5 11.3 5.2a1 1 0 0 1 1.4 0L20 12.5V19a1.5 1.5 0 0 1-1.5 1.5H14v-6l-2-2-2 2v6H5.5A1.5 1.5 0 0 1 4 19z' fill='%23bfe59a'/%3E%3C/svg%3E" />
   <link rel="preload" href="./vendor/fonts/outfit-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="modulepreload" href="./vendor/three/build/three.core.js" />
   <link rel="modulepreload" href="./vendor/three/build/three.module.js" />
@@ -52,6 +53,7 @@
       <symbol id="i-robot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3"/><path d="M12 3.5v3"/></symbol>
       <symbol id="i-hub" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="9" rx="2.5"/><path d="M8 12.5h.01M12 12.5h.01M16 12.5h.01M9 8 7.5 5M15 8l1.5-3"/></symbol>
       <symbol id="i-heat" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="3"/><path d="M12 16a2 2 0 0 0 2-2c0-1.5-2-3.5-2-3.5s-2 2-2 3.5a2 2 0 0 0 2 2zM10 6.5h4"/></symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
       <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></symbol>
     </defs>
   </svg>
@@ -83,8 +85,11 @@
         <span class="pill-ic wx"><svg><use href="#i-sun" id="wx-pill-ic"/></svg></span>
         <span id="wx-pill-text">--°</span>
       </div>
-      <button class="glass icon-btn" id="roof-toggle" onclick="toggleRoof()" title="Painéis solares">
-        <svg><use href="#i-sun"/></svg>
+      <button class="glass icon-btn" id="pets-open" title="Animais">
+        <svg><use href="#i-paw"/></svg>
+      </button>
+      <button class="glass icon-btn" id="settings-open" title="Definições">
+        <svg><use href="#i-gear"/></svg>
       </button>
       <div class="glass pill clock">
         <span id="clock-time">--:--</span>
@@ -213,6 +218,44 @@
         <span class="scene-sub">Cena do SmartThings</span>
         <span class="scene-go"><svg><use href="#i-arrow"/></svg></span>
       </button>
+    </div>
+  </section>
+
+  <!-- Definições: mostrar/ocultar + preferências (guardadas no tablet) -->
+  <aside id="settings-panel" class="glass card settings-panel" hidden>
+    <div class="ev-card-head"><span>Definições</span><span class="muted">guardadas neste tablet</span></div>
+    <div id="settings-list"></div>
+  </aside>
+
+  <!-- Animais (simulado até haver câmaras com deteção e o Petkit ligados ao Home Assistant) -->
+  <section id="pets-view" class="energy-view pets-view" hidden>
+    <header class="ev-head">
+      <div class="ev-title">
+        <span class="round-ic dark"><svg><use href="#i-paw"/></svg></span>
+        <div>
+          <h2>Animais</h2>
+          <span class="muted">Simba · Snow · Vicky · Lucky</span>
+        </div>
+        <span class="chip sim-chip"><svg><use href="#i-auto"/></svg>Dados simulados · câmaras e Petkit por ligar</span>
+      </div>
+      <button class="icon-btn light" id="pets-close" aria-label="Fechar">✕</button>
+    </header>
+    <div class="pv-grid">
+      <div class="pv-pets" id="pv-pets"></div>
+      <article class="glass card pv-cam">
+        <div class="ev-card-head"><span>Câmara do Jardim</span><span class="muted" id="pv-cam-time"></span></div>
+        <div class="cam-frame" id="pv-cam-frame"></div>
+        <div class="ev-card-head" style="margin-top:8px"><span>Deteções hoje</span><span class="muted" id="pv-cam-count"></span></div>
+        <svg viewBox="0 0 480 70" preserveAspectRatio="none" class="pv-timeline" id="pv-timeline"></svg>
+      </article>
+      <article class="glass card pv-litter">
+        <div class="ev-card-head"><span>Petkit Pura Max 2</span><span class="muted">lavandaria</span></div>
+        <div id="pv-litter"></div>
+      </article>
+      <article class="glass card pv-alerts">
+        <div class="ev-card-head"><span>Alertas</span><span class="muted" id="pv-alert-count"></span></div>
+        <div id="pv-alerts"></div>
+      </article>
     </div>
   </section>
 
