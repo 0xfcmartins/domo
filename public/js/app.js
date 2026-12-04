@@ -210,19 +210,74 @@ function updateFraming() {
   camera.updateProjectionMatrix();
 }
 
-function flyTo(pos, target, instant = false) {
+// Curvas de animação (cubic-bezier como no CSS), resolvidas por bisseção: estáveis em qualquer curva
+function bezier(x1, y1, x2, y2) {
+  const coord = (t, a1, a2) => ((1 - 3 * a2 + 3 * a1) * t * t * t) + ((3 * a2 - 6 * a1) * t * t) + (3 * a1 * t);
+  return x => {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    let lo = 0;
+    let hi = 1;
+    let t = x;
+    for (let i = 0; i < 20; i++) {
+      const cx = coord(t, x1, x2);
+      if (Math.abs(cx - x) < 1e-5) break;
+      if (cx < x) lo = t; else hi = t;
+      t = (lo + hi) / 2;
+    }
+    return coord(t, y1, y2);
+  };
+}
+const EASE = {
+  move: bezier(0.62, 0, 0.18, 1),     // deslocações: arranque firme, aterragem longa e suave
+  land: bezier(0.22, 1, 0.36, 1),     // pisos que pousam: desaceleram até assentar
+  lift: bezier(0.4, 0, 0.6, 1),       // pisos que levantam
+  fade: bezier(0.4, 0, 0.2, 1)        // opacidade
+};
+
+// Relógio das animações: ?animt= / __tr.seek() congelam-no num instante (depuração)
+let clockFreeze = null;
+const animClock = () => clockFreeze ?? performance.now();
+
+// Voo da câmara: interpolação em órbita (alvo, distância em escala log, ângulos pelo caminho
+// mais curto), com duração e curva fixas — a mesma das transições de piso, para andarem juntas.
+const _sph = new THREE.Spherical();
+function flyTo(pos, target, instant = false, dur = null) {
+  clockFreeze = null;                             // um movimento novo retoma o relógio de depuração
   const t = target.isVector3 ? target.clone() : new THREE.Vector3(...target);
   const off = (pos.isVector3 ? pos.clone() : new THREE.Vector3(...pos)).sub(t).multiplyScalar(framingScale());
   off.setLength(THREE.MathUtils.clamp(off.length(), controls.minDistance + 0.1, controls.maxDistance - 0.5));
-  const p = off.add(t);
+  const p = off.clone().add(t);
+  // trava a inércia que o utilizador tenha deixado na órbita (senão desvia o voo)
+  controls._sphericalDelta?.set(0, 0, 0);
+  controls._panOffset?.set(0, 0, 0);
   if (instant) {
     camera.position.copy(p);
     controls.target.copy(t);
     fly = null;
   } else {
-    fly = { pos: p, target: t, frames: 0 };
+    const from = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+    const to = new THREE.Spherical().setFromVector3(off);
+    let dTheta = to.theta - from.theta;
+    dTheta = Math.atan2(Math.sin(dTheta), Math.cos(dTheta));
+    const span = camera.position.distanceTo(p) + controls.target.distanceTo(t);
+    fly = {
+      fromT: controls.target.clone(), toT: t, from, to, dTheta,
+      t0: performance.now(),
+      dur: dur ?? THREE.MathUtils.clamp(620 + span * 24, 700, 1300)
+    };
   }
   requestRender();
+}
+function stepFly() {
+  const k = THREE.MathUtils.clamp((animClock() - fly.t0) / fly.dur, 0, 1);
+  const e = EASE.move(k);
+  controls.target.lerpVectors(fly.fromT, fly.toT, e);
+  _sph.radius = Math.exp(THREE.MathUtils.lerp(Math.log(fly.from.radius), Math.log(fly.to.radius), e));
+  _sph.phi = THREE.MathUtils.lerp(fly.from.phi, fly.to.phi, e);
+  _sph.theta = fly.from.theta + fly.dTheta * e;
+  camera.position.setFromSpherical(_sph).add(controls.target);
+  if (k >= 1 && clockFreeze === null) fly = null;
 }
 
 let flashHelper = null;
@@ -235,29 +290,37 @@ function flash(mesh) {
   requestRender();
 }
 
+// Leva a maquete ao piso, se preciso, e devolve quanto falta da deslocação (ms), para a câmara
+// chegar ao mesmo tempo (também quando já há uma transição para esse piso a decorrer)
+function goToFloor(floor) {
+  if (activeFloor !== floor) return selectFloor(floor, { fly: false });
+  const left = floorAnim?.D ? floorAnim.t0 + floorAnim.D - performance.now() : 0;
+  return left > 350 ? left : null;
+}
 // Leva o 3D ao piso do dispositivo e aproxima a câmara para mostrar o evento
 function focusDevice(key) {
   const dev = state.devices[key];
   const obj = sceneObjects[key];
   if (!dev || !obj) return;
   const devFloor = ['1', '2', '3'].includes(dev.floor) ? dev.floor : 'all';
-  if (activeFloor !== devFloor) selectFloor(devFloor, { fly: false });
+  const D = goToFloor(devFloor);
   scene.updateMatrixWorld(true);
   const p = new THREE.Vector3();
   obj.mesh.getWorldPosition(p);
   const fg = floorGroups[Number(dev.floor)];
   if (fg && devFloor !== 'all') p.y += floorFinalY(Number(dev.floor)) - fg.position.y;   // posição final (o piso pode estar a animar)
+  if (dev.floor === 'roof') p.y -= roofSlab.position.y;                                   // na vista Casa a cobertura assenta em 0
   if (dev.type === 'blind') p.y = Math.max(p.y, 0.9);
   const off = new THREE.Vector3(p.x < -2 ? 4.2 : -4.2, 4.8, p.z < -4 ? -5.4 : 5.4);
   if (dev.type === 'blind') off.set(-3.2, 3.6, p.z < 0 ? -6.0 : 6.0);   // estores/portão: vistos de fora
-  flyTo(p.clone().add(off), p);
+  flyTo(p.clone().add(off), p, false, D || null);
   flash(obj.mesh);
 }
 
 function focusPoint(floor, target, offset) {
-  if (activeFloor !== floor) selectFloor(floor, { fly: false });
+  const D = goToFloor(floor);
   const t = new THREE.Vector3(...target);
-  flyTo(t.clone().add(new THREE.Vector3(...offset)), t);
+  flyTo(t.clone().add(new THREE.Vector3(...offset)), t, false, D || null);
 }
 
 async function syncBackend() {
@@ -378,129 +441,266 @@ window.runScene = (sceneName) => {
 };
 
 // ---------------------------------------------------------------------------
-// Transições animadas entre pisos: os de cima levantam e saem, os de baixo descem,
-// o novo piso cai suavemente para o lugar. Na vista "Casa" os pisos empilham-se em cascata.
+// Transições entre pisos — a casa é uma pilha que desliza:
+//  · o piso escolhido assenta no plinto; os de baixo afundam no plinto (que os esconde, com um
+//    corte limpo ao nível do chão); os de cima levantam-se e desvanecem como uma tampa;
+//  · a cobertura é a primeira a sair e a última a voltar;
+//  · paredes inteiras ↔ cortadas em dissolução cruzada (os vãos nunca são esmagados);
+//  · tudo, câmara incluída, corre no mesmo relógio e parte do estado atual: um toque a meio
+//    de uma transição continua dali, sem saltos. Nada muda de escala.
 // ---------------------------------------------------------------------------
-const FLOOR_Y_ALL = { 1: 0, 2: 3.1, 3: 6.2 };
-let floorAnim = null;
+const FH = 3.1;                                   // pé-direito piso a piso
+const FLOOR_Y_ALL = { 1: 0, 2: FH, 3: 2 * FH };
+const GAP = 2.2;                                  // folga com que um piso de cima sai/entra
+const GAP_ROOF = 2.8;
 function floorFinalY(p) { return activeFloor === 'all' ? FLOOR_Y_ALL[p] : 0; }
-// Transições de piso — uma só regra para todos os casos:
-//  · pisos que SAEM: sobem um pouco e encolhem até desaparecer (à volta do centro da casa),
-//    por isso nunca tapam o piso de destino;
-//  · pisos que ENTRAM: o inverso — crescem do centro e assentam, com um ligeiro atraso;
-//  · o piso que FICA: desliza para a nova altura.
-const EASE = {
-  io: x => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2),
-  in: x => x * x * x,
-  out: x => 1 - Math.pow(1 - x, 3),
-  back: x => { const c1 = 1.2, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); }
-};
-const T_STAY = 620, T_LEAVE = 420, T_ENTER = 540, T_ENTER_DELAY = 150;
-function startFloorAnim(mode, instant) {
-  const wasShown = p => floorGroups[p].visible;
-  const visibleNow = [1, 2, 3].filter(wasShown);
-  const prev = visibleNow.length > 1 ? 'all' : String(visibleNow[0] ?? mode);
-  const willShow = p => mode === 'all' || String(p) === mode;
-  const finalY = p => (mode === 'all' ? FLOOR_Y_ALL[p] : 0);
-  const ref = mode === 'all' ? 0 : Number(mode);
-  const tracks = [];
-  [1, 2, 3].forEach(p => {
-    const g = floorGroups[p];
-    const y = g.position.y;
-    const tr = { g, fromY: y, toY: finalY(p), fromS: 1, toS: 1, delay: 0, dur: T_STAY, ease: 'io', endVisible: true };
-    if (wasShown(p) && willShow(p)) {
-      // fica: desliza
-    } else if (wasShown(p) && !willShow(p)) {
-      Object.assign(tr, { toY: p > ref ? y + 1.8 : y, toS: 0, dur: T_LEAVE, ease: 'in', endVisible: false });
-    } else if (!wasShown(p) && willShow(p)) {
-      const order = mode === 'all' ? p - 1 : 0;
-      const fromAbove = mode === 'all' || prev === 'all' || Number(mode) > Number(prev);
-      Object.assign(tr, {
-        fromY: fromAbove ? finalY(p) + 1.8 : finalY(p), fromS: 0, dur: T_ENTER, ease: 'out',
-        delay: T_ENTER_DELAY + order * 90
-      });
-    } else {
-      return;   // continua escondido
+
+// O que afunda deixa de ser desenhado abaixo do plinto (sempre ativo: os shaders não mudam)
+renderer.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.4)];
+
+// Estado animável: as transições interpolam estes valores a partir de onde estiverem
+const stack = { s: 0 };                           // deslocamento da pilha (0 = casa completa)
+const fl = {};                                    // por piso: folga, opacidade, paredes, escondido
+[1, 2, 3].forEach(p => {
+  fl[p] = { gap: 0, alpha: 1, full: 1, cut: 0, hold: false };
+  exteriors[p].full.userData.fadeUnit = true;
+  exteriors[p].cut.userData.fadeUnit = true;
+});
+const roofSt = { gap: 0, alpha: 1 };
+let floorAnim = null;
+const roleOf = (p, mode) => (mode === 'all' || String(p) === mode ? 'shown' : p > Number(mode) ? 'above' : 'below');
+
+// ---- Desvanecer pisos inteiros sem fantasmas nem compilações a meio ----
+// Os materiais sólidos dos pisos vivem na fila transparente com opacidade 1 (igual a opaco), por
+// isso desvanecer não troca de shader. Enquanto um grupo desvanece, uma pré-passagem só de
+// profundidade faz com que se veja apenas a superfície mais próxima: o piso some como um objeto
+// único, sem o interior a aparecer através das paredes.
+// Ordem de desenho: primeiro tudo o que não está a desvanecer (sólidos, depois vidros e auréolas);
+// depois cada grupo a desvanecer, do mais baixo (mais longe da câmara) para o mais alto, com a sua
+// pré-passagem logo seguida da cor. Assim um piso quase invisível por cima não tapa os vidros,
+// as auréolas nem as paredes em transição do piso de baixo.
+const RO_SOLID = -3;
+const RO_TRANSP = -2;
+const RO_GLOW = -1.9;
+const prepassMats = {};
+const prepassMat = side => (prepassMats[side] ??= new THREE.MeshBasicMaterial({
+  colorWrite: false, depthWrite: true, transparent: true, side,
+  polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
+}));
+const noRaycast = () => {};
+function makeSolid(m) {
+  if (m.userData.solid || m.transparent) return;   // vidro, empena fantasma, cortinados ficam como estão
+  m.transparent = true;
+  m.depthWrite = true;
+  m.forceSinglePass = true;
+  m.userData.solid = true;
+}
+function prepareSolids(root) {
+  root.traverse(o => {
+    if (o.userData.prepass) return;
+    if (o.isSprite) { o.renderOrder = o.userData.ro0 = RO_GLOW; return; }
+    if (!o.isMesh) return;
+    makeSolid(o.material);
+    o.renderOrder = o.userData.ro0 = o.material.userData.solid ? RO_SOLID : RO_TRANSP;
+  });
+}
+// o recorte (alphaTest/alphaMap) não passa para a pré-passagem: esses ficam sem ela
+const canPrepass = mat => mat.userData.solid && !(mat.alphaTest > 0) && !mat.alphaMap;
+function fadeMesh(m, a, fading, slot) {
+  if (fading && !m.userData.ownMat) {             // material próprio: os de origem são partilhados entre pisos
+    makeSolid(m.material);
+    const base = m.material.opacity;
+    m.material = m.material.clone();
+    m.material.userData.base = base;
+    m.userData.ownMat = true;
+    m.userData.cast = m.castShadow;
+    m.userData.ro0 ??= m.material.userData.solid ? RO_SOLID : RO_TRANSP;
+  }
+  if (!m.userData.ownMat) return;
+  const mat = m.material;
+  mat.opacity = (mat.userData.base ?? 1) * a;
+  if (!mat.userData.solid) { m.renderOrder = fading ? slot * 3 + 2 : m.userData.ro0; return; }
+  m.renderOrder = fading ? slot * 3 + 1 : m.userData.ro0;
+  m.castShadow = a > 0.35 && m.userData.cast;
+  if (!canPrepass(mat)) return;
+  let pp = m.userData.prepassMesh;
+  if (fading && !pp) {
+    pp = m.userData.prepassMesh = new THREE.Mesh(m.geometry, prepassMat(mat.side));
+    Object.assign(pp, { raycast: noRaycast, matrixAutoUpdate: false });
+    pp.userData.prepass = true;
+    m.add(pp);
+  }
+  if (!pp) return;
+  pp.visible = fading;
+  pp.renderOrder = slot * 3;
+}
+function setUnitAlpha(root, a, slot = 0, force = false) {
+  const fading = a < 0.999;
+  if (!fading && !root.userData.fading && !force) return;
+  root.userData.fading = fading;
+  (function walk(o) {
+    for (const c of o.children) {
+      if (c.userData.fadeUnit || c.userData.prepass) continue;   // paredes: unidade própria
+      if (c.isMesh) fadeMesh(c, a, fading, slot);
+      else if (c.isSprite) c.renderOrder = fading ? slot * 3 + 2 : (c.userData.ro0 ?? RO_GLOW);
+      if (c.children.length) walk(c);
     }
-    g.visible = true;
-    g.position.y = tr.fromY;
-    g.scale.setScalar(Math.max(tr.fromS, 0.0001));
-    tracks.push(tr);
+  })(root);
+}
+
+// Luzes pontuais e auréolas acompanham a opacidade do seu piso (sem cortes a meio da transição)
+function floorOf(obj) {
+  if (obj.userData.floor === undefined) {
+    let n = obj;
+    while (n && ![1, 2, 3].some(p => floorGroups[p] === n)) n = n.parent;
+    obj.userData.floor = n ? [1, 2, 3].find(p => floorGroups[p] === n) : 0;
+  }
+  return obj.userData.floor;
+}
+function applyLightFade() {
+  Object.values(sceneObjects).forEach(o => {
+    if (!o.light || o.wantIntensity === undefined) return;
+    const p = floorOf(o.light);
+    const a = p ? fl[p].alpha : 1;
+    o.light.intensity = o.wantIntensity * a;
+    if (o.glow) o.glow.material.opacity = (o.wantGlow ?? 0) * a;
+  });
+}
+
+// Posições/visibilidade a partir do estado animável
+function layoutFloors() {
+  const units = [];                               // [grupo, opacidade, altura]
+  [1, 2, 3].forEach(p => {
+    const f = fl[p];
+    const g = floorGroups[p];
+    const ex = exteriors[p];
+    const y = (p - 1) * FH - stack.s + f.gap;
+    g.position.y = y;
+    // abaixo de -FH o piso está todo dentro do plinto
+    g.visible = !f.hold && f.alpha > 0.004 && y > -FH + 0.001;
+    ex.full.visible = f.full > 0.004;
+    ex.cut.visible = f.cut > 0.004;
+    if (!g.visible) return;
+    units.push([g, f.alpha, y], [ex.cut, f.alpha * f.cut, y + 0.01], [ex.full, f.alpha * f.full, y + 0.02]);
+  });
+  const ry = -stack.s + roofSt.gap;
+  roofSlab.position.y = ry;
+  roofGroup.position.y = ry;
+  roofSlab.visible = roofSt.alpha > 0.004;
+  roofGroup.visible = (showRoof || !!floorAnim?.panels) && roofSlab.visible;
+  if (roofSlab.visible) units.push([roofSlab, roofSt.alpha, ry + 3 * FH], [roofGroup, roofSt.alpha, ry + 3 * FH + 0.01]);
+  // os que desvanecem são desenhados de baixo para cima (ver a nota da ordem de desenho)
+  units.sort((u, v) => u[2] - v[2]);
+  let slot = 0;
+  units.forEach(([root, a]) => setUnitAlpha(root, a, a < 0.999 ? slot++ : 0));
+  applyLightFade();
+}
+
+// Prepara a transição para `mode` e devolve a duração (ms) para a câmara voar no mesmo tempo
+function startFloorTransition(mode, instant, panels = false) {
+  clockFreeze = null;
+  const sTo = mode === 'all' ? 0 : (Number(mode) - 1) * FH;
+  const steps = Math.abs(sTo - stack.s) / FH;
+  const toFromAll = mode === 'all' || [1, 2, 3].filter(p => floorGroups[p].visible).length > 1;
+  const D = instant ? 0 : toFromAll ? 1150 + 120 * Math.max(0, steps - 1) : 900 + 260 * Math.max(0, steps - 1);
+  const tracks = [];
+  const tw = (obj, key, to, delay, dur, ease) => {
+    if (obj[key] !== to) tracks.push({ obj, key, from: obj[key], to, delay, dur, ease: EASE[ease] });
+  };
+  tw(stack, 's', sTo, 0, D, 'move');
+
+  const wallsTo = mode === 'all' ? 1 : 0;
+  const leaving = [];
+  const entering = [];
+  [1, 2, 3].forEach(p => {
+    const f = fl[p];
+    const r1 = roleOf(p, mode);
+    const wasVisible = floorGroups[p].visible;
+    f.hold = false;
+    if (!wasVisible) {
+      if (r1 !== 'shown') { f.alpha = 0; f.hold = true; return; }   // não atravessa a vista
+      f.full = wallsTo;
+      f.cut = 1 - wallsTo;
+      const yStack = (p - 1) * FH - stack.s;
+      if (yStack <= -FH + 0.01) { f.gap = 0; f.alpha = 1; }          // sobe de dentro do plinto
+      else { f.gap = yStack > 0 ? GAP : 0; f.alpha = 0; entering.push(f); }
+      return;
+    }
+    if (r1 === 'shown') {
+      tw(f, 'gap', 0, 0, D, 'move');
+      tw(f, 'alpha', 1, 0, D * 0.5, 'fade');
+      tw(f, 'full', wallsTo, D * 0.18, D * 0.6, 'fade');
+      tw(f, 'cut', 1 - wallsTo, D * 0.18, D * 0.6, 'fade');
+    } else if (r1 === 'above') {
+      leaving.push(f);
+    } else {                                                            // afunda com a pilha
+      tw(f, 'gap', 0, 0, D * 0.6, 'move');
+      tw(f, 'alpha', 1, 0, D * 0.3, 'fade');
+    }
+  });
+  // cobertura: sai primeiro, volta por último
+  if (mode === 'all') {
+    if (!roofSlab.visible) { roofSt.gap = GAP_ROOF; roofSt.alpha = 0; }
+    entering.push(roofSt);
+  } else if (roofSlab.visible) {
+    leaving.unshift(roofSt);
+  } else {
+    roofSt.alpha = 0;
+  }
+  leaving.sort((a, b) => (b === roofSt) - (a === roofSt) || fl3idx(b) - fl3idx(a));
+  // Entre pisos a pilha arranca devagar: quem sai desvanece ao ritmo da deslocação, para o
+  // palco nunca ficar vazio; na vista Casa o piso que fica já ocupa a cena e a saída é mais viva.
+  const fadeOut = toFromAll ? 0.45 : 0.68;
+  leaving.forEach((f, i) => {
+    const d = D * 0.06 * i;
+    tw(f, 'gap', f === roofSt ? GAP_ROOF : GAP, d, D * 0.75, 'lift');
+    tw(f, 'alpha', 0, d + (toFromAll ? 0 : D * 0.08), D * fadeOut, 'fade');
+  });
+  entering.forEach((f, i) => {
+    const d = D * ((toFromAll ? 0.14 : 0.06) + 0.09 * i);
+    tw(f, 'gap', 0, d, D * 0.8, 'land');
+    tw(f, 'alpha', 1, d, D * 0.5, 'fade');
   });
 
-  // Paredes: entre "cortadas" (1,15 m) e "inteiras" (3,10 m) a crescer/encolher
-  const CUT = 1.15 / 3.1;
-  const toAll = mode === 'all' && prev !== 'all';
-  const fromAll = mode !== 'all' && prev === 'all';
-  [1, 2, 3].forEach(p => {
-    const ex = exteriors[p];
-    if (toAll || fromAll) { ex.full.visible = true; ex.cut.visible = false; ex.full.scale.y = toAll ? CUT : 1; }
-    else { ex.full.visible = mode === 'all'; ex.cut.visible = mode !== 'all'; ex.full.scale.y = 1; }
-  });
-  // Cobertura: sobe e sai ao deixar a casa completa; desce e assenta por último ao voltar
-  roofSlab.visible = mode === 'all' || fromAll;
-  const roofFrom = toAll ? 3.5 : 0;
-  const roofTo = fromAll ? 3.5 : 0;
+  const total = tracks.reduce((m, tr) => Math.max(m, tr.delay + tr.dur), 0);
   document.body.classList.add('floor-anim');
-  floorAnim = { tracks, t0: performance.now(), mode, toAll, fromAll, CUT, roofFrom, roofTo };
-  if (instant) finishFloorAnim();
+  floorAnim = { tracks, t0: performance.now(), dur: total, D, mode, panels };
+  if (instant || total === 0) finishFloorAnim();
+  else layoutFloors();
+  return D;
 }
+const fl3idx = f => [1, 2, 3].find(p => fl[p] === f) ?? 4;
 function finishFloorAnim() {
   const fa = floorAnim;
-  fa.tracks.forEach(tr => {
-    tr.g.position.y = tr.toY;
-    tr.g.scale.setScalar(1);
-    tr.g.visible = tr.endVisible;
-  });
-  [1, 2, 3].forEach(p => {
-    const ex = exteriors[p];
-    ex.full.scale.y = 1;
-    ex.full.visible = fa.mode === 'all';
-    ex.cut.visible = fa.mode !== 'all';
-  });
-  roofSlab.visible = fa.mode === 'all';
-  roofSlab.position.y = 0;
-  roofGroup.position.y = 0;
+  fa.tracks.forEach(tr => { tr.obj[tr.key] = tr.to; });
+  [1, 2, 3].forEach(p => { if (roleOf(p, fa.mode) !== 'shown') fl[p].hold = true; });
   floorAnim = null;
+  layoutFloors();
   document.body.classList.remove('floor-anim');
   invalidateShadows();
 }
-// Depuração: ?from=1&to=all&animt=0.4 congela a transição a 40% (para screenshots)
-const ANIM_FREEZE = qs.get('animt') !== null ? Number(qs.get('animt')) : null;
-function stepFloorAnim(now) {
+function stepFloorAnim() {
   const fa = floorAnim;
-  if (ANIM_FREEZE !== null) now = fa.t0 + ANIM_FREEZE * 900;
-  const t = now - fa.t0;
+  const t = animClock() - fa.t0;
   let done = true;
-  fa.tracks.forEach(tr => {
-    const k = THREE.MathUtils.clamp((t - tr.delay) / tr.dur, 0, 1);
+  for (const tr of fa.tracks) {
+    const k = tr.dur > 0 ? THREE.MathUtils.clamp((t - tr.delay) / tr.dur, 0, 1) : 1;
     if (k < 1) done = false;
-    const e = EASE[tr.ease](k);
-    tr.g.position.y = tr.fromY + (tr.toY - tr.fromY) * e;
-    const sc = tr.fromS + (tr.toS - tr.fromS) * (tr.ease === 'back' ? Math.min(1, e) : e);
-    tr.g.scale.setScalar(Math.max(sc, 0.0001));
-    if (tr.fromS !== 1 || tr.toS !== 1) tr.g.visible = sc > 0.05;
-  });
-  // paredes: crescem a acompanhar a casa a juntar-se; encolhem logo ao sair
-  const kw = EASE.io(THREE.MathUtils.clamp(t / T_STAY, 0, 1));
-  if (fa.toAll || fa.fromAll) {
-    const sy = fa.toAll ? fa.CUT + (1 - fa.CUT) * kw : 1 - (1 - fa.CUT) * kw;
-    [1, 2, 3].forEach(p => { exteriors[p].full.scale.y = sy; });
+    tr.obj[tr.key] = tr.from + (tr.to - tr.from) * tr.ease(k);
   }
-  // cobertura: ao sair sobe já (e some quando o piso 3 também sai); ao entrar assenta no fim
-  let kr;
-  if (fa.toAll) {
-    kr = EASE.out(THREE.MathUtils.clamp((t - 320) / 460, 0, 1));
-    if (kr < 1) done = false;
-  } else {
-    kr = EASE.in(THREE.MathUtils.clamp(t / T_LEAVE, 0, 1));
-    if (fa.fromAll && kr >= 1) roofSlab.visible = false;
-  }
-  roofSlab.position.y = fa.roofFrom + (fa.roofTo - fa.roofFrom) * kr;
-  roofGroup.position.y = roofSlab.position.y;
-  if (done && ANIM_FREEZE === null) finishFloorAnim();
+  layoutFloors();
+  if (done && clockFreeze === null) finishFloorAnim();
   else invalidateShadows();
 }
+// Depuração: ?from=1&to=all&animt=0.4 congela a transição a 40 % da duração real;
+// na consola, __tr.seek(0.6) salta para outro instante e __tr.play() retoma.
+const ANIM_FREEZE = (v => v !== null && v.trim() !== '' && Number.isFinite(+v) ? THREE.MathUtils.clamp(+v, 0, 1) : null)(qs.get('animt'));
+window.__tr = {
+  seek(k) { if (floorAnim) { clockFreeze = floorAnim.t0 + k * floorAnim.dur; requestRender(); } },
+  play() { clockFreeze = null; requestRender(); },
+  get dur() { return floorAnim?.dur ?? 0; },
+  get programs() { return renderer.info.programs?.length ?? 0; }   // shaders compilados até agora
+};
 
 function selectFloor(mode, { fly: doFly = true, instant = false } = {}) {
   activeFloor = mode;
@@ -516,19 +716,16 @@ function selectFloor(mode, { fly: doFly = true, instant = false } = {}) {
   document.getElementById('room-sub').textContent = titles[mode][1];
   document.getElementById('ac-zone-label').textContent = mode === '3' ? 'Suíte' : 'Sala';
 
-  // Vista "Todos": casa completa (paredes à altura real, cobertura, empena poente semitransparente)
-  [1, 2, 3].forEach(p => {
-  });
-
+  const panels = showRoof;                         // os painéis saem com a cobertura
   if (mode !== 'all') {
     showRoof = false;
-    roofGroup.visible = false;
     document.getElementById('roof-toggle')?.classList.remove('active');
   }
-  startFloorAnim(mode, instant || qs.get('anim') === '0');
-  if (doFly || instant) flyTo(VIEWS[mode].pos, VIEWS[mode].target, instant);
+  const D = startFloorTransition(mode, instant || qs.get('anim') === '0', panels);
+  if (doFly || instant) flyTo(VIEWS[mode].pos, VIEWS[mode].target, instant, D || null);
   invalidateShadows();
   updateAll();
+  return D;
 }
 
 document.querySelectorAll('.floor-btn').forEach(btn => {
@@ -624,12 +821,13 @@ function updateAll() {
     if (!state.devices[k] || !sceneObjects[k] || !sceneObjects[k].light) return;
     const on = state.devices[k].state;
     const o = sceneObjects[k];
-    o.light.intensity = on ? o.baseIntensity * (1 + 0.8 * nightFactor) : 0;
+    o.wantIntensity = on ? o.baseIntensity * (1 + 0.8 * nightFactor) : 0;
     // modo leve + vista "Casa": sem luzes pontuais (o brilho fica a cargo do emissivo + auréolas)
     o.light.visible = !(LOW && activeFloor === 'all');
     o.mesh.material.emissiveIntensity = on ? 1.8 : 0.08;
-    if (o.glow) o.glow.material.opacity = on ? 0.35 + 0.5 * nightFactor : 0;
+    o.wantGlow = on ? 0.35 + 0.5 * nightFactor : 0;
   });
+  applyLightFade();
 
   // LED da Wallbox: lima a carregar, branco suave em repouso
   const wbo = sceneObjects.wallbox_eqe;
@@ -796,6 +994,7 @@ window.addEventListener('pointerup', (e) => {
   if (!e.isPrimary) return;
   if (e.target !== renderer.domElement) return;   // só toques no 3D (nunca através de painéis/etiquetas)
   if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 6) return;
+  if (floorAnim) return;   // a meio da transição há pisos meio apagados ou cortados: não ligar o que não se vê
 
   pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
   pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
@@ -834,16 +1033,8 @@ function animate() {
   });
   if (moving) invalidateShadows();
 
-  if (fly) {
-    const kf = 1 - Math.exp(-5 * dt);
-    camera.position.lerp(fly.pos, kf);
-    controls.target.lerp(fly.target, kf);
-    // termina quando chega (ou por segurança ao fim de ~3 s), para o render a pedido voltar a parar
-    fly.time = (fly.time || 0) + dt;
-    if ((camera.position.distanceTo(fly.pos) < 0.02 && controls.target.distanceTo(fly.target) < 0.02) || fly.time > 3) fly = null;
-    requestRender();
-  }
-  if (floorAnim) { stepFloorAnim(performance.now()); requestRender(); moving = true; }
+  if (floorAnim) { stepFloorAnim(); requestRender(); moving = true; }
+  if (fly) { stepFly(); requestRender(); }
   const petsActive = typeof updatePets === 'function' && updatePets(dt, tNow);
   if (petsActive) requestRender();
   const damping = controls.update();
@@ -854,6 +1045,12 @@ function animate() {
   const now = performance.now();
   if (moving || fly || controlsActive || damping) lastMotion = now;
   const wantDPR = now - lastMotion < 180 ? DPR_MOVE : DPR_FULL;
+  // a oclusão ambiente entra em ~1/4 s quando tudo pára, em vez de aparecer de golpe
+  if (gtaoPass) {
+    const kAO = LOW ? (now - lastMotion > 180 ? 1 : 0) : THREE.MathUtils.clamp((now - lastMotion - 180) / 260, 0, 1);
+    const want = AO_STRENGTH * EASE.fade(kAO);
+    if (want !== gtaoPass.blendIntensity) { gtaoPass.blendIntensity = want; requestRender(1); }
+  }
   if (wantDPR !== currentDPR) {
     currentDPR = wantDPR;
     renderer.setPixelRatio(currentDPR);
@@ -923,12 +1120,14 @@ Object.values(sceneObjects).forEach(o => {
 });
 
 // ---------------------------------------------------------------------------
-// Oclusão ambiente (GTAO) só no frame final em repouso: em movimento o render é simples e
-// rápido; quando a câmara pára, desenha-se UM frame de alta qualidade (AO + resolução total).
+// Oclusão ambiente (GTAO) só em repouso: em movimento o render é simples e rápido; quando a câmara
+// pára, desenha-se em alta qualidade (AO + resolução total). No perfil leve é UM frame; no normal
+// a AO entra em ~1/4 s (cerca de 15 frames) para não aparecer de golpe.
 // ---------------------------------------------------------------------------
 const AO_ENABLED = qs.get('ao') !== '0';
 let composer = null;
 let gtaoPass = null;
+const AO_STRENGTH = 0.9;
 if (AO_ENABLED) {
   const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
   composer = new EffectComposer(renderer, rt);
@@ -937,7 +1136,7 @@ if (AO_ENABLED) {
   composer.addPass(new RenderPass(scene, camera));
   gtaoPass = new GTAOPass(scene, camera, window.innerWidth, window.innerHeight);
   gtaoPass.output = GTAOPass.OUTPUT.Default;
-  gtaoPass.blendIntensity = 0.9;
+  gtaoPass.blendIntensity = 0;
   gtaoPass.updateGtaoMaterial({ radius: 0.45, distanceExponent: 1.4, thickness: 1.2, scale: 1.0, samples: LOW ? 8 : 16 });
   gtaoPass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: LOW ? 8 : 16 });
   // vidro, empena fantasma, cortinados e auréolas não contam para a oclusão
@@ -945,7 +1144,8 @@ if (AO_ENABLED) {
   gtaoPass.overrideVisibility = function () {
     baseOverride();
     scene.traverse(o => {
-      if (o.isSprite || (o.material && !Array.isArray(o.material) && o.material.transparent)) o.visible = false;
+      if (o.isSprite || o.userData.prepass) o.visible = false;
+      else if (o.material && !Array.isArray(o.material) && o.material.transparent && !o.material.userData.solid) o.visible = false;
     });
   };
   composer.addPass(gtaoPass);
@@ -1647,7 +1847,10 @@ function placePets(initial = false) {
       walkTo(p.id, tx, tz, p.species === 'cão' ? 0.75 : 0.5);   // muda de sítio a andar
       return;
     }
-    if (a.parent !== fg) fg.add(a);
+    if (a.parent !== fg) {
+      fg.add(a);
+      setUnitAlpha(a, 1, 0, true);   // larga o desvanecimento do piso de onde veio; o novo, se estiver a meio, reaplica-o
+    }
     a.position.set(tx, pl.pos[1], tz);
   });
 }
@@ -1672,9 +1875,9 @@ PETS.forEach(p => {
 function focusPet(id) {
   closePets();
   const pl = PLACES[petLoc[id]];
-  if (activeFloor !== pl.floor) selectFloor(pl.floor, { fly: false });
+  const D = goToFloor(pl.floor);
   const t = new THREE.Vector3(...pl.pos).add(new THREE.Vector3(0, 0.3, 0));
-  flyTo(t.clone().add(new THREE.Vector3(-3.0, 3.0, 4.0)), t);
+  flyTo(t.clone().add(new THREE.Vector3(-3.0, 3.0, 4.0)), t, false, D || null);
 }
 
 // Painel
@@ -1868,14 +2071,21 @@ window.addEventListener('pointerdown', (e) => {
   const p = document.getElementById('settings-panel');
   if (!p.hidden && !p.contains(e.target) && !e.target.closest('#settings-open')) toggleSettings(false);
 });
+[1, 2, 3].forEach(p => prepareSolids(floorGroups[p]));
+prepareSolids(roofSlab);
+prepareSolids(roofGroup);
 applySettings();
 
 // Permite abrir diretamente um piso: ?floor=1|2|3|all  e  ?roof=1
 const params = qs;
 updateFraming();
-const initialFloor = ['1', '2', '3', 'all'].includes(params.get('floor')) ? params.get('floor') : '1';
+// a cobertura guardada nas definições só se vê com a casa completa
+const initialFloor = ['1', '2', '3', 'all'].includes(params.get('floor')) ? params.get('floor') : (settings.roof ? 'all' : '1');
 selectFloor(params.get('from') || initialFloor, { instant: true });
-if (params.get('from') && params.get('to')) selectFloor(params.get('to'));
+if (params.get('from') && params.get('to')) {
+  selectFloor(params.get('to'));
+  if (ANIM_FREEZE !== null) window.__tr.seek(ANIM_FREEZE);
+}
 const hourOverride = qs.get('hour');   // ?hour=21 para testar a iluminação noturna
 const currentHour = () => hourOverride !== null ? Number(hourOverride) : new Date().getHours() + new Date().getMinutes() / 60;
 applyTimeOfDay(currentHour());
@@ -1899,24 +2109,60 @@ if (params.get('stats')) setTimeout(() => {
 if (params.get('cam')) { const c = params.get('cam').split(',').map(Number); flyTo(c.slice(0, 3), c.slice(3, 6), true); }   // depuração: ?cam=x,y,z,tx,ty,tz
 if (params.get('view') === 'top') flyTo([0, 26, -0.01], [0, 0, 0], true);   // planta (validação), jardim em cima como na planta
 if (params.get('roof') === '1') window.toggleRoof();
-// Abertura: a casa monta-se em cascata e os painéis entram dos lados
+// Abertura: os pisos pousam em cascata, de baixo para cima (a cobertura por último),
+// e os painéis entram dos lados
 function playIntro() {
   if (params.get('anim') === '0' || params.get('from') || params.get('ambient') === '1') return;
-  const vis = [1, 2, 3].filter(p => floorGroups[p].visible);
-  const tracks = vis.map((p, i) => {
-    const g = floorGroups[p];
-    const toY = g.position.y;
-    g.position.y = toY + 2.6;
-    g.scale.setScalar(0.0001);
-    return { g, fromY: toY + 2.6, toY, fromS: 0, toS: 1, delay: 140 + i * 160, dur: 720, ease: 'back', endVisible: true };
-  });
-  const isAll = activeFloor === 'all';
-  if (isAll) [1, 2, 3].forEach(p => { exteriors[p].full.scale.y = 1.15 / 3.1; });
-  floorAnim = { tracks, t0: performance.now(), mode: activeFloor, toAll: isAll, fromAll: false, CUT: 1.15 / 3.1, roofFrom: isAll ? 3.5 : 0, roofTo: 0 };
-  document.body.classList.add('floor-anim', 'intro');
+  document.body.classList.add('intro');
   requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove('intro')));
+  if (floorAnim) return;                           // ?focus= / ?roof=1 já puseram a casa a mexer
+  const units = [1, 2, 3].filter(p => roleOf(p, activeFloor) === 'shown').map(p => fl[p]);
+  if (activeFloor === 'all') units.push(roofSt);
+  const tracks = [];
+  units.forEach((f, i) => {
+    f.gap = 2.6;
+    f.alpha = 0;
+    const delay = 160 + i * 150;
+    tracks.push({ obj: f, key: 'gap', from: 2.6, to: 0, delay, dur: 1000, ease: EASE.land });
+    tracks.push({ obj: f, key: 'alpha', from: 0, to: 1, delay, dur: 520, ease: EASE.fade });
+  });
+  floorAnim = { tracks, t0: performance.now(), dur: 160 + (units.length - 1) * 150 + 1000, mode: activeFloor };
+  layoutFloors();
+  document.body.classList.add('floor-anim');
 }
 playIntro();
+
+// Aquece em segundo plano os shaders de cada combinação de pisos visíveis. O número de luzes
+// pontuais muda com os pisos à vista e cada combinação nova pedia shaders novos (direto ao ecrã
+// e no frame de repouso com AO), o que dava um engasgo na primeira transição para cada vista no
+// tablet. Cada combinação é desenhada uma vez e o frame certo é reposto no mesmo ciclo (sem flash).
+async function warmShaders() {
+  const lights = Object.values(sceneObjects).filter(o => o.light).map(o => o.light);
+  const probes = [THREE.FrontSide, THREE.BackSide, THREE.DoubleSide].map(side => new THREE.Mesh(new THREE.BoxGeometry(0.001, 0.001, 0.001), prepassMat(side)));
+  probes.forEach(pr => { pr.position.set(0, -5, 0); pr.frustumCulled = false; });
+  const combos = [[1], [2], [3], [1, 2], [2, 3], [1, 3], [1, 2, 3]];
+  const lightModes = LOW ? [true, false] : [true];
+  for (const lightsOn of lightModes) {
+    for (const c of combos) {
+      while (((floorAnim || fly) && clockFreeze === null) || controlsActive || ambient) await new Promise(r => setTimeout(r, 500));
+      const vis = [1, 2, 3].map(p => floorGroups[p].visible);
+      const lv = lights.map(l => l.visible);
+      [1, 2, 3].forEach(p => { floorGroups[p].visible = c.includes(p); });
+      lights.forEach(l => { l.visible = lightsOn; });
+      scene.add(...probes);
+      renderer.render(scene, camera);
+      if (composer) composer.render();
+      scene.remove(...probes);
+      [1, 2, 3].forEach((p, i) => { floorGroups[p].visible = vis[i]; });
+      lights.forEach((l, i) => { l.visible = lv[i]; });
+      if (composer && currentDPR === DPR_FULL) composer.render();
+      else renderer.render(scene, camera);
+      await new Promise(r => setTimeout(r, 60));
+    }
+  }
+  probes.forEach(pr => pr.geometry.dispose());
+}
+setTimeout(() => warmShaders().catch(e => console.warn('[warm] falhou', e)), 2600);
 if (params.get('energy') === '1') openEnergy();
 if (params.get('pets') === '1') openPets();
 if (params.get('settings') === '1') toggleSettings(true);   // abrir já as definições             // abrir já o painel dos animais   // abrir já o painel de energia
