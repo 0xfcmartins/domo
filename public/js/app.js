@@ -1447,10 +1447,24 @@ function applyTimeOfDay(hour) {
 }
 
 // Ecrã inteiro ao primeiro toque (para browsers sem modo quiosque)
-if (isTouch && document.documentElement.requestFullscreen) {
-  window.addEventListener('pointerdown', () => {
-    if (!document.fullscreenElement) document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
-  }, { once: true });
+// O Chrome (Android) só aceita o pedido num gesto que "ativa" a página: levantar o dedo (pointerup)
+// ou clique — o pointerdown de um toque NÃO serve. Tenta em cada toque até conseguir e volta a
+// entrar se o sistema o tirar de ecrã inteiro. ?fullscreen=1 força também fora de ecrãs táteis.
+const wantFullscreen = (isTouch || qs.get('fullscreen') === '1') && qs.get('fullscreen') !== '0';
+function enterFullscreen() {
+  const el = document.documentElement;
+  if (document.fullscreenElement || document.webkitFullscreenElement) return;
+  const req = el.requestFullscreen?.bind(el) || el.webkitRequestFullscreen?.bind(el);
+  if (!req) return;
+  try {
+    const r = req({ navigationUI: 'hide' });
+    if (r && r.catch) r.catch(() => {});
+  } catch { /* sem suporte: ignora */ }
+}
+if (wantFullscreen) {
+  // capture: corre antes de qualquer outro handler que pare a propagação (ex.: sair do modo ambiente)
+  window.addEventListener('pointerup', enterFullscreen, { capture: true });
+  window.addEventListener('click', enterFullscreen, { capture: true });
 }
 
 // Contador de desempenho para testar no tablet: ?stats=1
