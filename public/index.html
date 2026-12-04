@@ -13,6 +13,8 @@
   <link rel="modulepreload" href="./vendor/three/build/three.core.js" />
   <link rel="modulepreload" href="./vendor/three/build/three.module.js" />
   <link rel="stylesheet" href="./css/domus.css" />
+  <!-- Tablet de parede (/) ou operador no PC local (/operador): decidido antes do primeiro desenho -->
+  <script>document.documentElement.classList.add(location.pathname.replace(/\/$/, '') === '/operador' ? 'op' : 'tablet');</script>
 </head>
 <body>
   <!-- Ícones (sprite SVG, traço 1.6) -->
@@ -45,6 +47,9 @@
       <symbol id="i-storm" viewBox="0 0 24 24"><path d="M7 14h10.5a3.6 3.6 0 0 0 .4-7.2 5 5 0 0 0-9.6 1.1A3 3 0 0 0 7 14zM12.5 15.5l-2 3.5h3l-2 3.5"/></symbol>
       <symbol id="i-fog" viewBox="0 0 24 24"><path d="M4 10h16M6 14h12M4 18h16M8 6h8"/></symbol>
       <symbol id="i-snowflake" viewBox="0 0 24 24"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/></symbol>
+      <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 7.6-1.7M12 14.5v2.5"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+      <symbol id="i-hand" viewBox="0 0 24 24"><path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V11M12 10V4.5a1.5 1.5 0 0 1 3 0V11M15 10.5V6.5a1.5 1.5 0 0 1 3 0v7a7 7 0 0 1-7 7h-.5a6 6 0 0 1-4.6-2.2L3.5 15.5a1.6 1.6 0 0 1 2.4-2.1L9 16V7.5a1.5 1.5 0 0 0-3 0"/></symbol>
       <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3M12 14.5v2.5"/></symbol>
       <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6.5 8h11v3a5.5 5.5 0 0 1-11 0zM12 16.5V21"/></symbol>
       <symbol id="i-cam" viewBox="0 0 24 24"><rect x="3" y="7" width="13" height="10" rx="2"/><path d="m16 11 5-3v8l-5-3"/></symbol>
@@ -77,7 +82,7 @@
 
     <button class="glass pill eco-pill" id="energy-open" title="Abrir energia">
       <span class="pill-ic"><svg><use href="#i-bolt"/></svg></span>
-      <span>Solar <strong id="solar-kw">3.45 kW</strong> · Casa <strong id="load-w">840 W</strong></span>
+      <span>Solar <strong id="solar-kw">3.45 kW</strong> · Casa <strong id="load-w">840 W</strong><span id="car-seg" hidden> · Carro <strong id="car-kw"></strong></span></span>
     </button>
 
     <div class="topbar-right">
@@ -120,6 +125,15 @@
       <svg class="step-chart" id="energy-chart" viewBox="0 0 260 96" preserveAspectRatio="none"></svg>
       <div class="chart-axis"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
       <div class="chart-note" id="energy-note">perfil de exemplo</div>
+    </article>
+
+    <!-- Acesso rápido: dispositivos reais marcados "quick" em config/devices.json -->
+    <article class="glass card quick-card">
+      <div class="card-head">
+        <span class="round-ic"><svg><use href="#i-home"/></svg></span>
+        <h3>Acesso rápido</h3>
+      </div>
+      <div class="quick-grid" id="quick-grid"></div>
     </article>
 
     <article class="glass card comfort-card">
@@ -221,9 +235,11 @@
     </div>
   </section>
 
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
   <!-- Definições: mostrar/ocultar + preferências (guardadas no tablet) -->
   <aside id="settings-panel" class="glass card settings-panel" hidden>
-    <div class="ev-card-head"><span>Definições</span><span class="muted">guardadas neste tablet</span></div>
+    <div class="ev-card-head"><span>Definições</span><span class="muted">aplicadas ao tablet</span></div>
     <div id="settings-list"></div>
   </aside>
 

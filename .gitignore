@@ -18,3 +18,6 @@ node_modules/
 
 # configuração do Home Assistant (tem segredos e base de dados)
 homeassistant/
+
+# definições do tablet guardadas pelo servidor (mudadas em /operador)
+config/settings.json

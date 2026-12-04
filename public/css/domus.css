@@ -1429,3 +1429,181 @@ body.intro .left-col { opacity: 0; transform: translateX(-28px); }
 body.intro .right-col { opacity: 0; transform: translateX(28px); }
 body.intro .bottom-row { opacity: 0; transform: translateY(28px); }
 body.intro .topbar { opacity: 0; transform: translateY(-16px); }
+
+/* =====================================================================
+   Tablet de parede (/) vs operador no PC local (/operador)
+   O tablet só tem controlo rápido; energia, animais, definições e planeados ficam no operador.
+   ===================================================================== */
+html.tablet .energy-card,
+html.tablet #energy-view,
+html.tablet #pets-view,
+html.tablet #pets-open,
+html.tablet #settings-open,
+html.tablet #settings-panel,
+html.tablet .zone-card.planned,
+html.tablet body.no-ac #climate-modes { display: none !important; }
+html.op .quick-card { display: none !important; }   /* no PC está tudo no painel do piso */
+
+/* resumo de energia: só leitura no tablet */
+html.tablet .eco-pill { cursor: default; pointer-events: none; }
+html.op .eco-pill::after { content: '›'; margin-left: 2px; color: var(--muted); font-size: 1.1rem; line-height: 1; }
+
+/* pisos: alvos maiores para o dedo */
+html.tablet .seg { padding: 5px; }
+html.tablet .floor-btn { height: 46px; padding: 0 20px; font-size: 0.95rem; }
+
+/* clima sem AC instalado: só a leitura, centrada e maior */
+html.tablet body.no-ac .comfort-body { justify-content: center; }
+html.tablet body.no-ac .comfort-card .chip-row { justify-content: center; }
+
+/* ---------- Acesso rápido ---------- */
+.quick-card { display: flex; flex-direction: column; gap: 12px; }
+.quick-card[hidden] { display: none; }
+.quick-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.quick {
+  --c: var(--lime);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 6px 10px;
+  border-radius: var(--r-lg);
+  background: var(--glass-2);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  transition: background 0.25s, border-color 0.25s, transform 0.15s cubic-bezier(.3, .7, .4, 1);
+  animation: rise-in 0.5s cubic-bezier(.2, .8, .2, 1) backwards;   /* backwards: o :active continua a escalar */
+  animation-delay: calc(var(--i, 0) * 45ms + 120ms);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+.quick.t-lock { --c: var(--ice); }
+.quick.t-heater { --c: #f3a97a; }
+.quick:active, .quick.holding { transform: scale(0.95); }
+.quick:disabled { opacity: 0.5; }
+.quick.active {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.17), rgba(255, 255, 255, 0.06));
+  border-color: var(--line-2);
+}
+.quick-ic {
+  position: relative;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--muted);
+  transition: background 0.3s, color 0.3s, box-shadow 0.3s;
+}
+.quick.active .quick-ic {
+  background: var(--c);
+  color: #23261f;
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--c) 18%, transparent), 0 8px 22px color-mix(in srgb, var(--c) 35%, transparent);
+}
+.quick-glyph { width: 26px; height: 26px; }
+.quick-ring {
+  position: absolute;
+  inset: -5px;
+  width: calc(100% + 10px);
+  height: calc(100% + 10px);
+  transform: rotate(-90deg);
+  fill: none;
+  stroke: var(--c);
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  stroke-dasharray: 100 100;
+  stroke-dashoffset: 100;
+  transition: stroke-dashoffset 0.2s ease-out;
+  pointer-events: none;
+}
+.quick.holding .quick-ring { stroke-dashoffset: 0; transition: stroke-dashoffset 0.65s linear; }
+.quick.fired .quick-ic { animation: pop 0.5s cubic-bezier(.2, .9, .3, 1.4); }
+.quick-name { font-size: 0.86rem; font-weight: 500; margin-top: 4px; }
+.quick-meta { font-size: 0.72rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.quick.active .quick-meta { color: var(--ink); }
+
+/* a porta e o portão no painel do piso também pedem toque longo */
+.dev-tile.holding { transform: scale(0.96); border-color: rgba(191, 229, 154, 0.55); }
+.dev-tile.fired .dev-ic { animation: pop 0.5s cubic-bezier(.2, .9, .3, 1.4); }
+
+/* ---------- Entrada escalonada dos cartões ao mudar de piso ---------- */
+.dev-tile.enter, .grid-sep.enter {
+  animation: rise-in 0.42s cubic-bezier(.2, .8, .2, 1) backwards;
+  animation-delay: calc(var(--i, 0) * 35ms);
+}
+.dev-tile { user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+.dev-tile .toggle::after { transition: transform 0.28s cubic-bezier(.3, 1.4, .5, 1); }
+.room-titles.swap { animation: fade-slide 0.4s cubic-bezier(.2, .8, .2, 1); }
+
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes fade-slide {
+  from { opacity: 0; transform: translateX(10px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.14); }
+  100% { transform: scale(1); }
+}
+
+/* ---------- Aviso de confirmação ---------- */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--edge) + var(--bottom-h) + 14px);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 18px 8px 8px;
+  border-radius: 99px;
+  background: rgba(36, 33, 30, 0.9);
+  border: 1px solid var(--line);
+  box-shadow: 0 16px 36px rgba(20, 14, 8, 0.35);
+  font-size: 0.92rem;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translate(-50%, 12px) scale(0.96);
+  transition: opacity 0.25s, transform 0.3s cubic-bezier(.2, .8, .2, 1);
+  pointer-events: none;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
+.toast-ic {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--lime);
+  color: #23261f;
+}
+.toast-ic svg { width: 17px; height: 17px; }
+.toast.err .toast-ic { background: var(--amber); }
+body.hide-scenes .toast { bottom: calc(var(--edge) + 20px); }
+
+/* cena escolhida: confirmação no próprio botão */
+.scene.ran { border-color: rgba(191, 229, 154, 0.6); }
+.scene.ran .scene-ic { animation: pop 0.5s cubic-bezier(.2, .9, .3, 1.4); }
+
+@media (prefers-reduced-motion: reduce) {
+  .quick, .dev-tile.enter, .grid-sep.enter, .room-titles.swap { animation: none; }
+}
+
+/* retrato (800×1280): o acesso rápido numa só linha, para o clima caber por baixo */
+@media (orientation: portrait) {
+  .quick-grid { grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .quick { padding: 10px 4px 8px; }
+  .quick-ic { width: 50px; height: 50px; }
+  .quick-glyph { width: 23px; height: 23px; }
+  .quick-name { font-size: 0.8rem; }
+}

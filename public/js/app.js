@@ -15,11 +15,11 @@ let state = {
   // Dispositivos reais do SmartThings (salas como na app) + "planeados" (ainda não instalados:
   // só visuais, sem controlo). O servidor (/api/state) substitui isto quando está ligado.
   devices: {
-    portao_garagem:  { name: 'Portão da Garagem',         room: 'Garagem',        floor: '1',    type: 'blind',   state: false, powerW: 0 },
-    wallbox_eqe:     { name: 'Wallbox Carregador EQE',    room: 'Garagem',        floor: '1',    type: 'charger', state: true,  powerW: 2070 },
+    portao_garagem:  { name: 'Portão da Garagem',         room: 'Garagem',        floor: '1',    type: 'blind',   state: false, powerW: 0, quick: true, hold: true },
+    wallbox_eqe:     { name: 'Wallbox Carregador EQE',    room: 'Garagem',        floor: '1',    type: 'charger', state: true,  powerW: 2070, quick: true },
     camara_entrada:  { name: 'Câmara de Entrada',         room: 'Jardim',         floor: '1',    type: 'camera',  state: false, powerW: 0 },
-    porta_entrada:   { name: 'Porta de Entrada',          room: 'Sala de Entrada', floor: '1',   type: 'lock',    state: true,  powerW: 0 },
-    bomba_calor_aqs: { name: 'Bomba Calor AQS Ecoforest', room: 'Lavandaria',     floor: '2',    type: 'heater',  state: true,  powerW: 0, tempC: 53.5 },
+    porta_entrada:   { name: 'Porta de Entrada',          room: 'Sala de Entrada', floor: '1',   type: 'lock',    state: true,  powerW: 0, quick: true, hold: true },
+    bomba_calor_aqs: { name: 'Bomba Calor AQS Ecoforest', room: 'Lavandaria',     floor: '2',    type: 'heater',  state: true,  powerW: 0, tempC: 53.5, quick: true },
     camara_petcare:  { name: 'Câmara Pet Care',           room: 'Lavandaria',     floor: '2',    type: 'camera',  state: false, powerW: 0 },
     petkit:          { name: 'Petkit Pura Max 2',         room: 'Lavandaria',     floor: '2',    type: 'switch',  state: true,  powerW: 0 },
     cortina_sala:    { name: 'Living Room Curtain',       room: 'Sala / Cozinha', floor: '2',    type: 'curtain', state: true,  powerW: 0, offline: true },
@@ -59,8 +59,11 @@ const scene = new THREE.Scene();
 // Perfil de qualidade: tablets/ecrãs táteis usam definições mais leves (?quality=high|low força)
 // ---------------------------------------------------------------------------
 const qs = new URLSearchParams(window.location.search);
+// Tablet de parede (/): só controlo rápido. Operador no PC local (/operador): energia, animais, definições.
+const OPERATOR = document.documentElement.classList.contains('op');
 const isTouch = window.matchMedia('(pointer: coarse)').matches;
-const storedQuality = (() => { try { return JSON.parse(localStorage.getItem('domo.settings') || '{}').quality; } catch { return null; } })();
+// a qualidade do tablet é escolhida no operador (tabletQuality); a do PC fica só no PC (quality)
+const storedQuality = (() => { try { return JSON.parse(localStorage.getItem('domo.settings') || '{}')[OPERATOR ? 'quality' : 'tabletQuality']; } catch { return null; } })();
 const wantQ = qs.get('quality') || (storedQuality && storedQuality !== 'auto' ? storedQuality : null);
 const LOW = wantQ === 'low' || (wantQ !== 'high' && (isTouch || (navigator.hardwareConcurrency || 8) <= 4));
 document.body.classList.toggle('low-power', LOW);
@@ -331,12 +334,14 @@ async function syncBackend() {
     const remote = await res.json();
     state = remote;
     backendOnline = true;
+    applyRemoteSettings(state.settings);
     reapplyEnergySim();
     updateAll();
 
     const ev = new EventSource('/api/events');
     ev.onmessage = (msg) => {
       state = JSON.parse(msg.data);
+      applyRemoteSettings(state.settings);
       reapplyEnergySim();
       updateAll();
     };
@@ -348,22 +353,29 @@ async function syncBackend() {
 const READONLY = new Set(['camera', 'hub', 'solar']);
 function canControl(dev) { return dev && !dev.offline && !dev.planned && !READONLY.has(dev.type); }
 
-async function toggleDevice(key) {
+function setDeviceState(dev, on) {
+  dev.state = on;
+  if (dev.type === 'light') dev.powerW = on ? 24 : 0;
+  if (dev.type === 'ac') dev.powerW = on ? 580 : 0;
+}
+// Muda já no ecrã e confirma com o servidor. Resolve true (aceite), false (sem controlo, recusado ou
+// sem resposta: o ecrã volta atrás) ou 'local' (sem servidor, só demonstração)
+function toggleDevice(key) {
   const dev = state.devices[key];
-  if (!canControl(dev)) return;
-
-  dev.state = !dev.state;
-  if (dev.type === 'light') dev.powerW = dev.state ? 24 : 0;
-  if (dev.type === 'ac') dev.powerW = dev.state ? 580 : 0;
+  if (!canControl(dev)) return Promise.resolve(false);
+  const want = !dev.state;
+  setDeviceState(dev, want);
   updateAll();
-
-  if (backendOnline) {
-    fetch(`/api/device/${key}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ state: dev.state })
-    }).catch(() => {});
-  }
+  if (!backendOnline) return Promise.resolve('local');
+  return fetch(`/api/device/${key}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ state: want })
+  }).then(r => r.ok, () => false).then(ok => {
+    const cur = state.devices[key];             // o SSE pode ter trocado o objeto entretanto
+    if (!ok && cur && cur.state === want) { setDeviceState(cur, !want); updateAll(); }
+    return ok;
+  });
 }
 
 window.changeTemp = (delta) => {
@@ -419,10 +431,30 @@ window.toggleRoof = () => {
   if (showRoof && activeFloor !== 'all') selectFloor('all');
 };
 
+const SCENE_NAMES = { em_casa: 'Em casa', cinema_suite: 'Cinema Suíte', sala: 'Modo Sala' };
+const SCENE_DEVICES = {
+  em_casa: ['estore_rc', 'estore_sala', 'estore_cozinha', 'estore_lavandaria', 'estore_suite', 'estore_q1', 'estore_q2', 'sanca_sala', 'candeeiro_ilha'],
+  cinema_suite: ['estore_suite', 'luz_suite', 'led_painel_tv', 'ac_suite'],
+  sala: ['sanca_sala', 'candeeiro_ilha', 'estore_sala']
+};
 window.runScene = (sceneName) => {
+  sceneActions(sceneName);
+  const did = (SCENE_DEVICES[sceneName] ?? []).some(k => canControl(state.devices[k]));
+  const name = SCENE_NAMES[sceneName] ?? sceneName;
+  // enquanto as luzes e os estores estão por instalar, a cena só mostra a divisão: o aviso diz isso
+  toast(did ? `Cena «${name}»` : `Cena «${name}»: sem dispositivos instalados, só a vista`, did ? 'i-check' : 'i-layers');
+  const btn = document.querySelector(`.scene[onclick*="'${sceneName}'"]`);
+  if (btn) {
+    btn.classList.remove('ran');
+    void btn.offsetWidth;
+    btn.classList.add('ran');
+    setTimeout(() => btn.classList.remove('ran'), 1600);
+  }
+};
+function sceneActions(sceneName) {
   if (sceneName === 'em_casa') {
     selectFloor('all');
-    ['estore_rc', 'estore_sala', 'estore_cozinha', 'estore_lavandaria', 'estore_suite', 'estore_q1', 'estore_q2', 'sanca_sala', 'candeeiro_ilha'].forEach(k => {
+    SCENE_DEVICES.em_casa.forEach(k => {
       if (!state.devices[k].state) toggleDevice(k);
     });
   } else if (sceneName === 'cinema_suite') {
@@ -438,7 +470,7 @@ window.runScene = (sceneName) => {
     if (!state.devices.candeeiro_ilha.state) toggleDevice('candeeiro_ilha');
     if (!state.devices.estore_sala.state) toggleDevice('estore_sala');
   }
-};
+}
 
 // ---------------------------------------------------------------------------
 // Transições entre pisos — a casa é uma pilha que desliza:
@@ -714,6 +746,9 @@ function selectFloor(mode, { fly: doFly = true, instant = false } = {}) {
   };
   document.getElementById('room-title').textContent = titles[mode][0];
   document.getElementById('room-sub').textContent = titles[mode][1];
+  const rt = document.querySelector('.room-titles');
+  rt.classList.remove('swap');
+  if (!instant) { void rt.offsetWidth; rt.classList.add('swap'); }
   document.getElementById('ac-zone-label').textContent = mode === '3' ? 'Suíte' : 'Sala';
 
   const panels = showRoof;                         // os painéis saem com a cobertura
@@ -748,7 +783,7 @@ function deviceMeta(d) {
     case 'blind': return d.state ? 'Aberto' : 'Fechado';
     case 'charger': return d.state ? `A carregar · ${kw(d.powerW)}` : 'Parado';
     case 'camera': return d.state ? 'Movimento detetado' : 'Nenhum movimento';
-    case 'lock': return d.state ? 'Bloqueada' : 'Desbloqueada';
+    case 'lock': return d.state ? 'Trancada' : 'Destrancada';
     case 'heater': return `${(d.tempC ?? 0).toFixed(1).replace('.', ',')} °C · ${d.state ? 'Ligada' : 'Desligada'}`;
     case 'curtain': return d.state ? 'Aberta' : 'Fechada';
     case 'vacuum': return d.state ? 'A aspirar' : 'Na base';
@@ -758,10 +793,12 @@ function deviceMeta(d) {
     default: return d.state ? `${d.powerW} W` : 'Desligado';
   }
 }
+// Os cartões são criados quando muda o piso ou o conjunto de dispositivos e depois só atualizados no
+// sítio: assim os interruptores animam e a entrada escalonada não se repete a cada atualização do servidor
 function deviceTile(key, d) {
   const tile = document.createElement('button');
   const ctl = canControl(d);
-  tile.className = `dev-tile t-${d.type} ${d.state && !d.offline ? 'active' : ''} ${d.offline ? 'offline' : ''} ${d.planned ? 'planned' : ''}`;
+  tile.className = `dev-tile t-${d.type} ${d.offline ? 'offline' : ''} ${d.planned ? 'planned' : ''}`;
   tile.innerHTML = `
     <div class="dev-top">
       <span class="dev-ic"><svg><use href="#${deviceIcon(key, d)}"/></svg></span>
@@ -769,13 +806,131 @@ function deviceTile(key, d) {
     </div>
     <div>
       <div class="dev-name">${d.name}</div>
-      <div class="dev-meta">${d.room && activeFloor === 'all' ? `${d.room} · ` : ''}${deviceMeta(d)}</div>
+      <div class="dev-meta"></div>
     </div>`;
-  tile.onclick = () => {
+  if (d.hold && ctl) bindHold(tile, () => quickAction(key), key, true);
+  else tile.onclick = () => {
     if (ctl) toggleDevice(key);
     focusDevice(key);
   };
+  fillTile(tile, key, d);
   return tile;
+}
+function fillTile(tile, key, d) {
+  tile.classList.toggle('active', !!d.state && !d.offline);
+  tile.querySelector('.dev-meta').textContent = `${d.room && activeFloor === 'all' ? `${d.room} · ` : ''}${deviceMeta(d)}`;
+}
+const tileSig = list => list.map(([k, d]) => `${k}:${d.planned ? 1 : 0}${d.offline ? 1 : 0}${d.hold ? 1 : 0}`).join(',');
+
+// Aviso curto de confirmação (cenas, porta, portão)
+let toastTimer = 0;
+function toast(msg, icon = 'i-check', error = false) {
+  const el = document.getElementById('toast');
+  el.classList.toggle('err', error);
+  el.innerHTML = `<span class="toast-ic"><svg><use href="#${icon}"/></svg></span><span>${msg}</span>`;
+  el.classList.remove('show');
+  void el.offsetWidth;                            // reinicia a animação de entrada
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+}
+
+// Manter premido para confirmar (porta e portão): um toque acidental no tablet de parede não abre nada
+const HOLD_MS = 650;
+function bindHold(el, onDone, key, focus = false) {
+  let timer = 0;
+  const stop = () => { clearTimeout(timer); timer = 0; el.classList.remove('holding'); };
+  el.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;   // só o botão principal
+    el.classList.add('holding');
+    timer = setTimeout(() => {
+      timer = 0;
+      el.classList.remove('holding');
+      el.classList.add('fired');
+      setTimeout(() => el.classList.remove('fired'), 600);
+      navigator.vibrate?.(18);
+      onDone();
+    }, HOLD_MS);
+  });
+  el.addEventListener('pointerup', () => {
+    if (!timer) return;
+    stop();
+    const d = state.devices[key];
+    toast(`Mantenha premido para ${QUICK_VERB[d.type]?.(d) ?? 'confirmar'}`, 'i-hand');
+    if (focus) focusDevice(key);                  // no painel do piso, o toque curto mostra-o no 3D
+  });
+  el.addEventListener('click', (e) => { if (e.detail === 0) onDone(); });   // Enter/Espaço (teclado no PC): ação deliberada
+  el.addEventListener('pointerleave', stop);
+  el.addEventListener('pointercancel', stop);
+  el.addEventListener('contextmenu', e => e.preventDefault());   // toque longo no Android abriria o menu
+}
+
+// Acesso rápido: dispositivos reais marcados "quick" (config/devices.json)
+const QUICK_NAME = { lock: 'Porta', blind: 'Portão', charger: 'Carro', heater: 'Água quente' };
+const QUICK_VERB = {
+  lock: d => (d.state ? 'destrancar' : 'trancar'),
+  blind: d => (d.state ? 'fechar' : 'abrir')
+};
+const QUICK_DONE = {
+  lock: d => [d.state ? 'Porta trancada' : 'Porta destrancada', d.state ? 'i-lock' : 'i-unlock'],
+  blind: d => [d.state ? 'Portão a abrir' : 'Portão a fechar', 'i-car'],
+  charger: d => [d.state ? 'Carregamento retomado' : 'Carregamento em pausa', 'i-plug'],
+  heater: d => [d.state ? 'Água quente ligada' : 'Água quente desligada', 'i-heat']
+};
+function quickMeta(d) {
+  if (d.offline) return 'Offline';
+  switch (d.type) {
+    case 'lock': return d.state ? 'Trancada' : 'Destrancada';
+    case 'blind': return d.state ? 'Aberto' : 'Fechado';
+    case 'charger': return d.state ? kw(d.powerW) : 'Parado';
+    case 'heater': return `${(d.tempC ?? 0).toFixed(0)} °C`;
+    default: return deviceMeta(d);
+  }
+}
+// O aviso só confirma depois de o servidor aceitar: na porta e no portão, um falso "trancada" é pior que nada
+async function quickAction(key) {
+  const res = await toggleDevice(key);
+  const d = state.devices[key];
+  if (res === false) {
+    toast(`${QUICK_NAME[d.type] ?? d.name}: o comando não chegou ao dispositivo`, 'i-wifi', true);
+    return;
+  }
+  const [msg, icon] = QUICK_DONE[d.type]?.(d) ?? [`${d.name}: ${d.state ? 'ligado' : 'desligado'}`, 'i-check'];
+  toast(res === 'local' ? `${msg} · sem servidor` : msg, icon);
+}
+let quickSig = null;
+function renderQuick() {
+  const list = Object.entries(state.devices).filter(([, d]) => d.quick && !d.planned);
+  const grid = document.getElementById('quick-grid');
+  const sig = tileSig(list);
+  if (sig !== quickSig) {
+    quickSig = sig;
+    grid.innerHTML = '';
+    list.forEach(([key, d], i) => {
+      const b = document.createElement('button');
+      b.className = `quick t-${d.type}${d.hold ? ' hold' : ''}`;
+      b.dataset.key = key;
+      b.style.setProperty('--i', i);
+      b.innerHTML = `
+        <span class="quick-ic">
+          ${d.hold ? '<svg class="quick-ring" viewBox="0 0 64 64"><circle cx="32" cy="32" r="29" pathLength="100"/></svg>' : ''}
+          <svg class="quick-glyph"><use href="#${d.type === 'lock' ? 'i-lock' : deviceIcon(key, d)}"/></svg>
+        </span>
+        <span class="quick-name">${d.short || QUICK_NAME[d.type] || d.name}</span>
+        <span class="quick-meta"></span>`;
+      if (!canControl(d)) b.disabled = true;
+      else if (d.hold) bindHold(b, () => quickAction(key), key);
+      else b.onclick = () => quickAction(key);
+      grid.appendChild(b);
+    });
+    document.querySelector('.quick-card').hidden = !list.length;
+  }
+  grid.querySelectorAll('.quick').forEach(b => {
+    const d = state.devices[b.dataset.key];
+    b.classList.toggle('active', !!d.state && !d.offline);
+    b.querySelector('.quick-meta').textContent = quickMeta(d);
+    if (d.type === 'lock') b.querySelector('.quick-glyph use').setAttribute('href', d.state ? '#i-lock' : '#i-unlock');
+  });
 }
 
 // Perfil horário (24 valores kWh). Usa state.energy.history quando o servidor o fornecer.
@@ -813,6 +968,8 @@ function drawEnergyChart() {
   `;
 }
 
+let gridSig = '';
+const tileEls = new Map();
 function updateAll() {
   const c = state.climate;
   document.getElementById('target-temp').textContent = c.targetTemp.toFixed(1);
@@ -864,7 +1021,8 @@ function updateAll() {
   arcFill.style.strokeDashoffset = `${-start}`;
   document.getElementById('ring-fill').style.strokeDasharray = `${THREE.MathUtils.clamp((c.indoorTemp - 10) / 20 * 100, 2, 100)} 100`;
   document.getElementById('indoor-temp').textContent = `${(c.indoorTemp ?? 22).toFixed(1)}°`;
-  document.getElementById('ring-target').textContent = `Alvo ${c.targetTemp.toFixed(1)} °C`;
+  document.getElementById('ring-target').textContent = Object.values(state.devices).some(d => d.type === 'ac' && !d.planned)
+    ? `Alvo ${c.targetTemp.toFixed(1)} °C` : 'Interior';
   document.getElementById('humidity').textContent = `${c.humidity}% HR`;
   document.getElementById('chip-temp').textContent = `${(c.indoorTemp ?? 22).toFixed(1)} °C`;
   document.getElementById('chip-hum').textContent = `${c.humidity}%`;
@@ -873,12 +1031,11 @@ function updateAll() {
   // Energia
   const e = state.energy;
   document.getElementById('energy-kwh').textContent = (e.todayKwh ?? 0).toFixed(1);
-  document.getElementById('solar-kw').textContent = `${(e.solarKw ?? 0).toFixed(2)} kW`;
-  drawEnergyChart();
+  document.getElementById('solar-kw').textContent = kw((e.solarKw ?? 0) * 1000);
+  if (OPERATOR) drawEnergyChart();
 
   // Dispositivos do piso ativo: reais primeiro, "planeados" numa secção à parte
   const grid = document.getElementById('devices-grid');
-  grid.innerHTML = '';
   const devs = Object.entries(state.devices);
   const solar = state.devices.solar_fv;
   if (energySim) {                                   // simulação (sem inversor/contador)
@@ -891,21 +1048,46 @@ function updateAll() {
   if (energySim) loadW = Math.round(energySim.snap.loadW);
   const onFloor = ([, d]) => activeFloor === 'all' || d.floor === activeFloor;
   const real = devs.filter(([, d]) => !d.planned).filter(onFloor);
-  const planned = typeof settings !== 'undefined' && !settings.planned ? [] : devs.filter(([, d]) => d.planned).filter(onFloor);
+  // planeados (ainda sem controlo) só no operador: o tablet mostra o que se pode usar
+  const planned = !OPERATOR || (typeof settings !== 'undefined' && !settings.planned) ? [] : devs.filter(([, d]) => d.planned).filter(onFloor);
   const shown = real.length;
   const onCount = real.filter(([, d]) => d.state && !d.offline && !READONLY.has(d.type)).length;
-  real.forEach(([key, d]) => grid.appendChild(deviceTile(key, d)));
-  if (planned.length) {
-    const h = document.createElement('div');
-    h.className = 'grid-sep';
-    h.innerHTML = `<span>Planeados</span><span class="muted">${planned.length} · ainda não instalados</span>`;
-    grid.appendChild(h);
-    planned.forEach(([key, d]) => grid.appendChild(deviceTile(key, d)));
+  const sig = `${activeFloor}|${tileSig(real)}|${tileSig(planned)}`;
+  if (sig !== gridSig) {
+    gridSig = sig;
+    grid.innerHTML = '';
+    tileEls.clear();
+    let i = 0;
+    const add = ([key, d]) => {
+      const t = deviceTile(key, d);
+      t.style.setProperty('--i', i++);
+      t.classList.add('enter');
+      grid.appendChild(t);
+      tileEls.set(key, t);
+    };
+    real.forEach(add);
+    if (planned.length) {
+      const h = document.createElement('div');
+      h.className = 'grid-sep enter';
+      h.style.setProperty('--i', i++);
+      h.innerHTML = `<span>Planeados</span><span class="muted">${planned.length} · ainda não instalados</span>`;
+      grid.appendChild(h);
+      planned.forEach(add);
+    }
+  } else {
+    tileEls.forEach((t, key) => fillTile(t, key, state.devices[key]));
   }
+  renderQuick();
+  const anyAC = devs.some(([, d]) => d.type === 'ac' && !d.planned);
+  document.body.classList.toggle('no-ac', !anyAC);
+  document.querySelector('.zone-card').classList.toggle('planned', acPlanned);
+  const car = state.devices.wallbox_eqe;
+  document.getElementById('car-seg').hidden = !(car?.state && !car.offline);
+  if (car) document.getElementById('car-kw').textContent = kw(car.powerW || 0);
   document.getElementById('dev-count').textContent = `${shown}`;
   document.getElementById('chip-on').textContent = `${onCount} ativo${onCount === 1 ? '' : 's'}`;
   document.getElementById('load-w').textContent = `${loadW} W`;
-  document.getElementById('solar-kw').textContent = `${(e.solarKw ?? 0).toFixed(2)} kW`;
+  document.getElementById('solar-kw').textContent = kw((e.solarKw ?? 0) * 1000);
   document.getElementById('conn-status').classList.toggle('offline', !backendOnline);
   updateLabelContent();
   requestRender();
@@ -918,7 +1100,7 @@ const LABELS = [
   { id: 'solar', key: 'solar_fv', floors: ['all'], icon: 'i-sun', dy: 0.2, text: d => `<b>Solar</b><span>${kw(d.genW ?? 0)}</span>`, on: d => (d.genW ?? 0) > 0 },
   { id: 'portao', key: 'portao_garagem', floors: ['all', '1'], icon: 'i-car', text: d => `<b>Portão</b><span>${d.state ? 'Aberto' : 'Fechado'}</span>` },
   { id: 'wallbox', key: 'wallbox_eqe', floors: ['1'], icon: 'i-plug', text: d => `<b>Wallbox</b><span>${d.state ? kw(d.powerW) : 'Parado'}</span>` },
-  { id: 'porta', key: 'porta_entrada', floors: ['all', '1'], icon: 'i-lock', text: d => `<b>Porta</b><span>${d.state ? 'Bloqueada' : 'Aberta'}</span>`, on: d => d.state },
+  { id: 'porta', key: 'porta_entrada', floors: ['all', '1'], icon: 'i-lock', text: d => `<b>Porta</b><span>${d.state ? 'Trancada' : 'Destrancada'}</span>`, on: d => d.state },
   { id: 'aqs', key: 'bomba_calor_aqs', floors: ['2'], icon: 'i-heat', text: d => `<b>AQS</b><span>${(d.tempC ?? 0).toFixed(1).replace('.', ',')} °C</span>` },
   { id: 'sala', key: 'cortina_sala', floors: ['all', '2'], icon: 'i-sofa', text: () => `<b>Sala</b><span>${state.climate.indoorTemp?.toFixed(1) ?? '--'}°</span>` },
   { id: 'suite', key: 'cortina_suite', floors: ['3'], icon: 'i-curtain', text: d => `<b>Suíte</b><span>${d.offline ? 'cortina offline' : d.state ? 'cortina aberta' : 'cortina fechada'}</span>` }
@@ -1003,7 +1185,14 @@ window.addEventListener('pointerup', (e) => {
   const visible = interactiveMeshes.filter(m => m.parent && m.parent.visible);
   const hits = raycaster.intersectObjects(visible);
   if (hits.length > 0 && hits[0].object.userData.key) {
-    toggleDevice(hits[0].object.userData.key);
+    const key = hits[0].object.userData.key;
+    const d = state.devices[key];
+    if (d?.hold && canControl(d)) {               // porta e portão: só com toque longo (acesso rápido ou painel)
+      toast(`${QUICK_NAME[d.type] ?? d.name}: mantenha premido no painel para ${QUICK_VERB[d.type]?.(d) ?? 'confirmar'}`, 'i-hand');
+      focusDevice(key);
+    } else {
+      toggleDevice(key);
+    }
   }
 });
 
@@ -1337,7 +1526,7 @@ function updateAmbientText() {
   document.getElementById('w-en-note').textContent = solarW >= loadW ? `Solar cobre o consumo · excedente ${((solarW - loadW) / 1000).toFixed(2)} kW` : `Solar cobre ${cover}% do consumo`;
   // Widget casa
   const D = state.devices;
-  document.getElementById('w-h-door').textContent = D.porta_entrada ? (D.porta_entrada.state ? 'Bloqueada' : 'Aberta') : '—';
+  document.getElementById('w-h-door').textContent = D.porta_entrada ? (D.porta_entrada.state ? 'Trancada' : 'Destrancada') : '—';
   document.getElementById('w-h-gate').textContent = D.portao_garagem?.state ? 'Aberto' : 'Fechado';
   document.getElementById('w-h-ev').textContent = D.wallbox_eqe ? (D.wallbox_eqe.state ? kw(D.wallbox_eqe.powerW) : 'Parado') : '—';
   document.getElementById('w-h-aqs').textContent = D.bomba_calor_aqs ? `${(D.bomba_calor_aqs.tempC ?? 0).toFixed(1).replace('.', ',')} °C` : '—';
@@ -1583,7 +1772,7 @@ function closeEnergy() {
   document.getElementById('energy-view').hidden = true;
   requestRender();
 }
-document.getElementById('energy-open').addEventListener('click', openEnergy);
+document.getElementById('energy-open').addEventListener('click', () => { if (OPERATOR) openEnergy(); });
 document.getElementById('energy-close').addEventListener('click', closeEnergy);
 document.querySelectorAll('.floor-btn').forEach(b => b.addEventListener('click', closeEnergy));
 document.querySelectorAll('#ev-range button').forEach(b => b.addEventListener('click', () => {
@@ -1987,13 +2176,61 @@ const SETTINGS_KEY = 'domo.settings';
 const SETTINGS_DEFAULT = {
   roof: false, labels: true, petLabels: true, petModels: true,
   cardEnergy: true, cardClimate: true, cardScenes: true, planned: true, weatherPill: true,
-  ao: true, quality: 'auto', idleMin: 3
+  ao: true, quality: 'auto', idleMin: 3, tabletAo: true, tabletQuality: 'auto'
 };
 var settings = (() => {   // var: pode ser consultado (como undefined) antes desta linha correr
   try { return { ...SETTINGS_DEFAULT, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; } catch { return { ...SETTINGS_DEFAULT }; }
 })();
-function saveSettings() {
+// As do tablet (mostrar/ocultar, modo ambiente, qualidade e AO do tablet) guardam-se no servidor e chegam
+// ao tablet pelo SSE. A qualidade e a AO do PC (quality, ao) ficam só no localStorage do PC.
+const SHARED_KEYS = ['roof', 'labels', 'petLabels', 'petModels', 'cardEnergy', 'cardClimate', 'cardScenes', 'planned', 'weatherPill', 'idleMin', 'tabletAo', 'tabletQuality'];
+function cacheSettings() {
   try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* modo privado: fica só nesta sessão */ }
+}
+// Envia só as chaves mudadas: outro aparelho com valores antigos em cache não apaga os do tablet.
+// pendingSettings guarda o que este aparelho acabou de pedir, para o eco do SSE de um pedido anterior
+// não desfazer por momentos uma mudança feita a seguir.
+// Um pedido que falha repõe o último valor do servidor; um que não volta deixa de contar após 8 s.
+const pendingSettings = new Map();               // chave → { v, t }
+let lastRemoteSettings = {};
+function saveSettings(keys = SHARED_KEYS) {
+  cacheSettings();
+  const send = keys.filter(k => SHARED_KEYS.includes(k));
+  if (!backendOnline || !send.length) return;
+  const body = Object.fromEntries(send.map(k => [k, settings[k]]));
+  send.forEach(k => pendingSettings.set(k, { v: settings[k], t: performance.now() }));
+  const fail = () => {
+    const back = send.filter(k => pendingSettings.get(k)?.v === body[k] && k in lastRemoteSettings);
+    send.forEach(k => { if (pendingSettings.get(k)?.v === body[k]) pendingSettings.delete(k); });
+    back.forEach(k => { settings[k] = lastRemoteSettings[k]; });
+    if (back.length) {
+      cacheSettings();
+      applySettings(back);
+      if (!document.getElementById('settings-panel').hidden) renderSettings();
+    }
+    toast('Definições não guardadas no servidor', 'i-wifi', true);
+  };
+  fetch('/api/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  }).then(r => { if (!r.ok) fail(); }).catch(fail);
+}
+// Definições vindas do servidor: só se aplica quando algo mudou (cada atualização do SSE traz tudo,
+// e aplicar sem mudança reiniciaria a contagem do modo ambiente)
+function applyRemoteSettings(remote) {
+  if (!remote || typeof remote !== 'object') return;
+  lastRemoteSettings = { ...remote };
+  // o nosso pedido mais recente para a chave ainda não voltou: ignora valores intermédios até ele chegar
+  const now = performance.now();
+  pendingSettings.forEach((p, k) => { if (remote[k] === p.v || now - p.t > 8000) pendingSettings.delete(k); });
+  const changed = SHARED_KEYS.filter(k => !pendingSettings.has(k) && k in remote && remote[k] !== settings[k]);
+  if (!changed.length) return;
+  changed.forEach(k => { settings[k] = remote[k]; });
+  cacheSettings();
+  if (!OPERATOR && changed.includes('tabletQuality')) { location.reload(); return; }   // só se aplica ao arrancar
+  applySettings(changed);
+  if (!document.getElementById('settings-panel').hidden) renderSettings();
 }
 const SETTINGS_UI = [
   { group: 'Mostrar no 3D' },
@@ -2002,18 +2239,23 @@ const SETTINGS_UI = [
   { k: 'petLabels', label: 'Etiquetas dos animais' },
   { k: 'petModels', label: 'Animais em miniatura' },
   { group: 'Mostrar no ecrã' },
-  { k: 'cardEnergy', label: 'Cartão Energia Hoje' },
+  { k: 'cardEnergy', label: 'Cartão Energia Hoje', note: 'só no operador' },
   { k: 'cardClimate', label: 'Cartão Clima & Conforto' },
   { k: 'cardScenes', label: 'Cenas' },
-  { k: 'planned', label: 'Dispositivos planeados' },
+  { k: 'planned', label: 'Dispositivos planeados', note: 'só no operador' },
   { k: 'weatherPill', label: 'Meteorologia na barra de topo' },
-  { group: 'Desempenho e ecrã' },
+  { k: 'idleMin', label: 'Modo ambiente após', options: [[1, '1 min'], [3, '3 min'], [5, '5 min'], [10, '10 min'], [0, 'Nunca']] },
+  { group: 'Desempenho do tablet' },
+  { k: 'tabletAo', label: 'Oclusão ambiente (qualidade em repouso)' },
+  { k: 'tabletQuality', label: 'Qualidade', options: [['auto', 'Auto'], ['low', 'Leve'], ['high', 'Alta']], note: 'o tablet recarrega' },
+  { group: 'Desempenho deste PC' },
   { k: 'ao', label: 'Oclusão ambiente (qualidade em repouso)' },
-  { k: 'quality', label: 'Qualidade', options: [['auto', 'Auto'], ['low', 'Leve'], ['high', 'Alta']], note: 'aplica ao recarregar' },
-  { k: 'idleMin', label: 'Modo ambiente após', options: [[1, '1 min'], [3, '3 min'], [5, '5 min'], [10, '10 min'], [0, 'Nunca']] }
+  { k: 'quality', label: 'Qualidade', options: [['auto', 'Auto'], ['low', 'Leve'], ['high', 'Alta']], note: 'aplica ao recarregar' }
 ];
 
-function applySettings() {
+// changed: chaves mudadas (null = todas). A cobertura só se reconcilia quando é ela que muda; senão uma
+// mudança qualquer levaria a câmara para "Casa" quando se está num piso com os painéis guardados
+function applySettings(changed = null) {
   const b = document.body;
   b.classList.toggle('hide-dev-labels', !settings.labels);
   b.classList.toggle('hide-pet-labels', !settings.petLabels);
@@ -2022,8 +2264,8 @@ function applySettings() {
   b.classList.toggle('hide-scenes', !settings.cardScenes);
   b.classList.toggle('hide-wx', !settings.weatherPill);
   Object.values(petAnchors).forEach(a => a.children.forEach(c => { c.visible = settings.petModels; }));
-  if (settings.roof !== showRoof) window.toggleRoof();
-  if (gtaoPass) gtaoPass.enabled = settings.ao;
+  if ((!changed || changed.includes('roof')) && settings.roof !== showRoof) window.toggleRoof();
+  if (gtaoPass) gtaoPass.enabled = OPERATOR ? settings.ao : settings.tabletAo;
   resetIdle();
   updateFraming();
   updateAll();
@@ -2038,17 +2280,17 @@ function renderSettings() {
       return `<div class="set-row"><span>${it.label}${it.note ? `<small>${it.note}</small>` : ''}</span>
         <div class="seg mini">${it.options.map(([v, t]) => `<button data-k="${it.k}" data-v="${v}" class="${String(settings[it.k]) === String(v) ? 'active' : ''}">${t}</button>`).join('')}</div></div>`;
     }
-    return `<button class="set-row set-toggle ${settings[it.k] ? 'on' : ''}" data-k="${it.k}"><span>${it.label}</span><span class="toggle"></span></button>`;
+    return `<button class="set-row set-toggle ${settings[it.k] ? 'on' : ''}" data-k="${it.k}"><span>${it.label}${it.note ? `<small>${it.note}</small>` : ''}</span><span class="toggle"></span></button>`;
   }).join('') + '<button class="set-reset" id="settings-reset">Repor predefinições</button>';
   el.querySelectorAll('.set-toggle').forEach(b => {
-    b.onclick = () => { settings[b.dataset.k] = !settings[b.dataset.k]; saveSettings(); applySettings(); renderSettings(); };
+    b.onclick = () => { settings[b.dataset.k] = !settings[b.dataset.k]; saveSettings([b.dataset.k]); applySettings([b.dataset.k]); renderSettings(); };
   });
   el.querySelectorAll('.seg.mini button').forEach(b => {
     b.onclick = () => {
       const v = b.dataset.v;
       settings[b.dataset.k] = isNaN(Number(v)) ? v : Number(v);
-      saveSettings();
-      applySettings();
+      saveSettings([b.dataset.k]);
+      applySettings([b.dataset.k]);
       renderSettings();
     };
   });

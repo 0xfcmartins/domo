@@ -21,6 +21,6 @@ services:
     restart: unless-stopped
     env_file: .env
     volumes:
-      - ./config:/app/config
+      - ./config:/app/config    # tem de poder ser escrita pelo uid 1000 (o servidor grava settings.json)
     depends_on:
       - homeassistant

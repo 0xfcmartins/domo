@@ -23,7 +23,9 @@
       "state": false,
       "powerW": 0,
       "driver": "smartthings",
-      "deviceId": ""
+      "deviceId": "",
+      "quick": true,
+      "hold": true
     },
     "wallbox_eqe": {
       "name": "Wallbox Carregador EQE",
@@ -33,7 +35,8 @@
       "state": true,
       "powerW": 2070,
       "driver": "smartthings",
-      "deviceId": ""
+      "deviceId": "",
+      "quick": true
     },
     "camara_entrada": {
       "name": "Câmara de Entrada",
@@ -53,7 +56,9 @@
       "state": true,
       "powerW": 0,
       "driver": "smartthings",
-      "deviceId": ""
+      "deviceId": "",
+      "quick": true,
+      "hold": true
     },
     "bomba_calor_aqs": {
       "name": "Bomba Calor AQS Ecoforest",
@@ -64,7 +69,8 @@
       "powerW": 0,
       "driver": "smartthings",
       "deviceId": "",
-      "tempC": 53.5
+      "tempC": 53.5,
+      "quick": true
     },
     "camara_petcare": {
       "name": "Câmara Pet Care",

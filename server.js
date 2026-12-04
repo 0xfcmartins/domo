@@ -8,6 +8,32 @@ const CONFIG_PATH = path.join(__dirname, 'config', 'devices.json');
 
 // Carrega estado inicial a partir de config/devices.json
 let store = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf-8'));
+
+// Definições do tablet, mudadas no operador (/operador) e aplicadas no tablet pelo SSE.
+// Ficam em config/settings.json (fora do git; no Docker, no volume ./config).
+const SETTINGS_PATH = path.join(__dirname, 'config', 'settings.json');
+// Predefinições iguais às de public/js/app.js (SETTINGS_DEFAULT): o servidor manda sempre o conjunto
+// completo, para o tablet e o operador partirem dos mesmos valores
+const SETTINGS_DEFAULTS = {
+  roof: false, labels: true, petLabels: true, petModels: true,
+  cardEnergy: true, cardClimate: true, cardScenes: true, planned: true,
+  weatherPill: true, idleMin: 3, tabletAo: true, tabletQuality: 'auto'
+};
+const SETTINGS_ALLOWED = { idleMin: [0, 1, 3, 5, 10], tabletQuality: ['auto', 'low', 'high'] };
+function cleanSettings(input) {
+  const out = {};
+  for (const [k, def] of Object.entries(SETTINGS_DEFAULTS)) {
+    const v = input?.[k];
+    if (typeof v !== typeof def) continue;
+    if (SETTINGS_ALLOWED[k] && !SETTINGS_ALLOWED[k].includes(v)) continue;
+    out[k] = v;
+  }
+  return out;
+}
+store.settings = (() => {
+  try { return { ...SETTINGS_DEFAULTS, ...cleanSettings(JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf-8'))) }; }
+  catch { return { ...SETTINGS_DEFAULTS }; }            // ainda não há ficheiro: predefinições
+})();
 const sseClients = new Set();
 
 const MIME_TYPES = {
@@ -163,8 +189,31 @@ const server = http.createServer(async (req, res) => {
     return res.end(JSON.stringify(store.climate));
   }
 
+  // Versão de operador (PC local): a mesma página, com energia, animais e definições
+  if (url.pathname === '/operador/') {
+    res.writeHead(301, { Location: `/operador${url.search}` });   // os recursos são relativos a /
+    return res.end();
+  }
+  const page = url.pathname === '/' || url.pathname === '/operador' ? '/index.html' : url.pathname;
+
+  // API: Definições do tablet (só as chaves conhecidas; as de desempenho ficam em cada dispositivo)
+  if (req.method === 'POST' && url.pathname === '/api/settings') {
+    const next = { ...store.settings, ...cleanSettings(await readJsonBody(req)) };
+    try {
+      fs.writeFileSync(SETTINGS_PATH, JSON.stringify(next, null, 2) + '\n');
+    } catch (err) {
+      console.error('[Definições] não foi possível guardar:', err.message);
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'Não foi possível guardar as definições' }));
+    }
+    store.settings = next;
+    broadcastState();
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify(store.settings));
+  }
+
   // Ficheiros estáticos (public/)
-  let filePath = path.join(PUBLIC_DIR, url.pathname === '/' ? 'index.html' : url.pathname);
+  let filePath = path.join(PUBLIC_DIR, page);
   if (!filePath.startsWith(PUBLIC_DIR)) {
     res.writeHead(403);
     return res.end('Forbidden');
