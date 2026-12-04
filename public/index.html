@@ -17,6 +17,36 @@
   <script>document.documentElement.classList.add(location.pathname.replace(/\/$/, '') === '/operador' ? 'op' : 'tablet');</script>
 </head>
 <body>
+  <!-- ?debug=1 → mostra no próprio ecrã os erros de JavaScript (útil no tablet, onde não há consola) -->
+  <script>
+    (function () {
+      if (!/[?&]debug=1/.test(location.search)) return;
+      var box = null;
+      function show(msg) {
+        if (!box) {
+          box = document.createElement('div');
+          box.style.cssText = 'position:fixed;left:8px;right:8px;bottom:8px;z-index:99999;max-height:40vh;overflow:auto;' +
+            'background:rgba(20,0,0,.88);color:#ffd2c8;font:12px/1.4 monospace;padding:8px 10px;border-radius:10px;white-space:pre-wrap';
+          document.body.appendChild(box);
+        }
+        var line = document.createElement('div');
+        line.textContent = new Date().toLocaleTimeString() + '  ' + msg;
+        box.appendChild(line);
+      }
+      window.addEventListener('error', function (e) {
+        show('ERRO: ' + (e.message || (e.target && (e.target.src || e.target.href)) || e) +
+          (e.filename ? '  @ ' + e.filename.split('/').pop() + ':' + e.lineno + ':' + e.colno : ''));
+      }, true);
+      window.addEventListener('unhandledrejection', function (e) {
+        show('PROMESSA: ' + (e.reason && (e.reason.stack || e.reason.message) || e.reason));
+      });
+      var ce = console.error;
+      console.error = function () { show('console.error: ' + Array.prototype.join.call(arguments, ' ')); ce.apply(console, arguments); };
+      var cw = console.warn;
+      console.warn = function () { show('aviso: ' + Array.prototype.join.call(arguments, ' ')); cw.apply(console, arguments); };
+      show('debug ativo · ' + innerWidth + '×' + innerHeight + ' @' + devicePixelRatio + ' · ' + navigator.userAgent.replace(/.*\) /, ''));
+    })();
+  </script>
   <!-- Ícones (sprite SVG, traço 1.6) -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <defs>
