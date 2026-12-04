@@ -6,7 +6,6 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildHouseScene } from './house-builder.js';
-import { buildCondo } from './condo.js';
 import { simulateDay, nowSnapshot, history, STEPS, TARIFF_BUY } from './energy.js';
 
 // Estado local inicial (sincronizado automaticamente com /api/state se server.js estiver ativo)
@@ -1778,18 +1777,6 @@ function updateAmbientText() {
   document.getElementById('w-h-aqs').textContent = D.bomba_calor_aqs ? `${(D.bomba_calor_aqs.tempC ?? 0).toFixed(1).replace('.', ',')} °C` : '—';
   document.getElementById('w-home-temp').textContent = `${(c.indoorTemp ?? 22).toFixed(1)}°`;
 }
-// Condomínio à volta da Casa E, só no modo ambiente (criado na primeira vez; ?condo=0 desliga)
-let condo = null;
-function showCondo(on) {
-  if (on && qs.get('condo') === '0') return;
-  if (on && !condo) { condo = buildCondo(); scene.add(condo.group); }
-  if (!condo) return;
-  condo.group.visible = on;
-  controls.maxDistance = on ? 110 : 70;            // vista de drone sobre o condomínio
-  plinth.visible = !on;
-  plinthEdge.visible = !on;
-  invalidateShadows();
-}
 function enterAmbient() {
   if (ambient) return;
   closeEnergy();
@@ -1801,9 +1788,7 @@ function enterAmbient() {
   document.body.classList.toggle('ambient-night', still);
   updateFraming();
   if (activeFloor !== 'all') selectFloor('all');
-  showCondo(true);
-  const v = condo && condo.group.visible ? condo.view : VIEWS.all;
-  flyTo(v.pos, v.target);
+  else flyTo(VIEWS.all.pos, VIEWS.all.target);
   controls.autoRotate = false;          // em vez de rodar sempre: balanço lento e subtil (ver animate)
   ambientSway = null;
   startWeatherFx();
@@ -1814,7 +1799,6 @@ function exitAmbient() {
   ambient = false;
   controls.autoRotate = false;
   ambientSway = null;
-  showCondo(false);
   if (wxOverride) startWeatherFx(); else stopWeatherFx();
   document.body.classList.remove('ambient', 'ambient-night');
   updateFraming();
@@ -2625,7 +2609,7 @@ function currentWx() {
   const t = weather?.days?.[0]?.type;
   return t != null ? wxKind(t) : 'sun';
 }
-const WX_BOX = { x0: -46, x1: 30, y0: -0.2, y1: 16, z0: -18, z1: 22 };   // cobre o condomínio
+const WX_BOX = { x0: -7, x1: 7, y0: -0.2, y1: 13, z0: -10, z1: 15 };
 let wxFx = null;          // { kind, rain?, snow?, saved }
 function makeRain(n) {
   const pos = new Float32Array(n * 6);
@@ -2666,15 +2650,15 @@ function startWeatherFx() {
   hemiLight.intensity *= 0.75 + 0.25 * f;
   const fx = { kind, saved, flashAt: 0, flashUntil: 0 };
   if (kind === 'rain' || kind === 'storm') {
-    fx.rain = makeRain(LOW ? 3500 : 6000);
+    fx.rain = makeRain(LOW ? 900 : 1800);
     scene.add(fx.rain);
   }
   if (kind === 'snow') {
-    fx.snow = makeSnow(LOW ? 2500 : 4500);
+    fx.snow = makeSnow(LOW ? 700 : 1400);
     scene.add(fx.snow);
   }
-  if (kind === 'fog') scene.fog = new THREE.Fog(0xcfc7bd, 35, 110);
-  else if (kind === 'rain' || kind === 'storm') scene.fog = new THREE.Fog(0x9aa0a6, 50, 150);
+  if (kind === 'fog') scene.fog = new THREE.Fog(0xcfc7bd, 14, 46);
+  else if (kind === 'rain' || kind === 'storm') scene.fog = new THREE.Fog(0x9aa0a6, 24, 70);
   document.body.dataset.wx = kind;
   wxFx = fx;
   invalidateShadows();
