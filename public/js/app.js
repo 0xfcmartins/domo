@@ -2649,6 +2649,31 @@ function makeSnow(n) {
   m.frustumCulled = false;
   return m;
 }
+let mistTex = null;
+function makeMist() {
+  if (!mistTex) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const g = c.getContext('2d');
+    const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    gr.addColorStop(0, 'rgba(255,255,255,0.55)');
+    gr.addColorStop(0.5, 'rgba(255,255,255,0.22)');
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, 128, 128);
+    mistTex = new THREE.CanvasTexture(c);
+  }
+  const grp = new THREE.Group();
+  const n = LOW ? 14 : 22;
+  for (let i = 0; i < n; i++) {
+    const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: mistTex, color: 0xeee8e0, transparent: true, opacity: 0.75, depthWrite: false, fog: false }));
+    const s = THREE.MathUtils.randFloat(9, 15);
+    m.scale.set(s * 1.6, s * 0.55, 1);
+    m.userData = { a: (i / n) * Math.PI * 2 + Math.random() * 0.3, r: THREE.MathUtils.randFloat(9, 14), y: THREE.MathUtils.randFloat(0.6, 2.2), dir: i % 2 ? 1 : -1 };
+    grp.add(m);
+  }
+  return grp;
+}
 const WX_LIGHT = { sun: 1, cloud: 0.55, rain: 0.4, storm: 0.28, fog: 0.5, snow: 0.6 };
 function startWeatherFx() {
   stopWeatherFx();
@@ -2667,8 +2692,17 @@ function startWeatherFx() {
     fx.snow = makeSnow(LOW ? 5000 : 9000);
     scene.add(fx.snow);
   }
-  if (kind === 'fog') scene.fog = new THREE.Fog(0xcfc7bd, 14, 46);
-  else if (kind === 'rain' || kind === 'storm') scene.fog = new THREE.Fog(0x9aa0a6, 24, 70);
+  // o nevoeiro começa depois da casa (relativo à distância da câmara): a maquete fica nítida e
+  // só o fundo se perde; no nevoeiro há ainda bancos de neblina rasteira à volta da casa
+  if (kind === 'fog') {
+    scene.fog = new THREE.Fog(0xd6cfc6, 30, 70);
+    fx.fogRange = [10, 34];
+    fx.mist = makeMist();
+    scene.add(fx.mist);
+  } else if (kind === 'rain' || kind === 'storm') {
+    scene.fog = new THREE.Fog(0x9aa0a6, 30, 90);
+    fx.fogRange = [14, 60];
+  }
   document.body.dataset.wx = kind;
   wxFx = fx;
   invalidateShadows();
@@ -2678,6 +2712,7 @@ function stopWeatherFx() {
   const fx = wxFx;
   wxFx = null;
   [fx.rain, fx.snow].forEach(o => { if (o) { scene.remove(o); o.geometry.dispose(); o.material.dispose(); } });
+  if (fx.mist) { scene.remove(fx.mist); fx.mist.children.forEach(m => m.material.dispose()); }
   sunLight.intensity = fx.saved.sun;
   hemiLight.intensity = fx.saved.hemi;
   scene.environmentIntensity = fx.saved.env;
@@ -2724,7 +2759,19 @@ function updateWeatherFx(dt, now) {
     }
     hemiLight.intensity = fx.saved.hemi * (0.75 + 0.25 * WX_LIGHT.storm) * (now < fx.flashUntil ? 4 : 1);
   }
-  return !!(fx.rain || fx.snow || fx.kind === 'storm');
+  if (fx.fogRange && scene.fog) {
+    const d = camera.position.distanceTo(controls.target);
+    scene.fog.near = d + fx.fogRange[0];
+    scene.fog.far = d + fx.fogRange[1];
+  }
+  if (fx.mist) {                                       // neblina a derivar devagar
+    fx.mist.children.forEach((m, i) => {
+      const u = m.userData;
+      const a = u.a + now * 0.00002 * u.dir;
+      m.position.set(Math.cos(a) * u.r, u.y, 2.6 + Math.sin(a) * u.r * 1.4);
+    });
+  }
+  return !!(fx.rain || fx.snow || fx.mist || fx.kind === 'storm');
 }
 if (wxForced() && qs.get('ambient') !== '1') startWeatherFx();   // pré-visualização fora do modo ambiente
 
