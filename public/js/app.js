@@ -149,10 +149,11 @@ window.loadCustomFloorModel = loadCustomFloorModel;
 // ---------------------------------------------------------------------------
 // Câmara: vistas por piso + voo suave até ao dispositivo acionado
 // ---------------------------------------------------------------------------
+// os pisos ficam à altura real (3,1 m por piso): a câmara sobe até ao piso escolhido
 const VIEWS = {
   1:   { pos: [-13.8, 13.8, 15.8], target: [0, 1.1, 0.4] },
-  2:   { pos: [-13.8, 13.8, 15.8], target: [0, 1.1, 0.4] },
-  3:   { pos: [-13.8, 13.8, 15.8], target: [0, 1.1, 0.4] },
+  2:   { pos: [-13.8, 16.9, 15.8], target: [0, 4.2, 0.4] },
+  3:   { pos: [-13.8, 20.0, 15.8], target: [0, 7.3, 0.4] },
   all: { pos: [-22.0, 15.5, 20.5], target: [0, 4.4, 0.6] }
 };
 let fly = null;
@@ -322,7 +323,7 @@ function focusDevice(key) {
 
 function focusPoint(floor, target, offset) {
   const D = goToFloor(floor);
-  const t = new THREE.Vector3(...target);
+  const t = new THREE.Vector3(...target).add(new THREE.Vector3(0, FLOOR_Y_ALL[Number(floor)] ?? 0, 0));   // coordenadas do piso
   flyTo(t.clone().add(new THREE.Vector3(...offset)), t, false, D || null);
 }
 
@@ -473,9 +474,10 @@ function sceneActions(sceneName) {
 }
 
 // ---------------------------------------------------------------------------
-// Transições entre pisos — a casa é uma pilha que desliza:
-//  · o piso escolhido assenta no plinto; os de baixo afundam no plinto (que os esconde, com um
-//    corte limpo ao nível do chão); os de cima levantam-se e desvanecem como uma tampa;
+// Transições entre pisos — maquete cortada, cada piso à sua altura real:
+//  · o piso escolhido fica no sítio, com as paredes cortadas; a câmara sobe ou desce até ele;
+//  · os de baixo ficam como base esbatida, com as paredes inteiras; nada entra no chão;
+//  · os de cima levantam-se e desvanecem como uma tampa (e pousam de cima quando voltam);
 //  · a cobertura é a primeira a sair e a última a voltar;
 //  · paredes inteiras ↔ cortadas em dissolução cruzada (os vãos nunca são esmagados);
 //  · tudo, câmara incluída, corre no mesmo relógio e parte do estado atual: um toque a meio
@@ -485,13 +487,13 @@ const FH = 3.1;                                   // pé-direito piso a piso
 const FLOOR_Y_ALL = { 1: 0, 2: FH, 3: 2 * FH };
 const GAP = 2.2;                                  // folga com que um piso de cima sai/entra
 const GAP_ROOF = 2.8;
-function floorFinalY(p) { return activeFloor === 'all' ? FLOOR_Y_ALL[p] : 0; }
+const BELOW_ALPHA = 0.5;                          // pisos por baixo do escolhido: base esbatida
+function floorFinalY(p) { return FLOOR_Y_ALL[p]; }
 
-// O que afunda deixa de ser desenhado abaixo do plinto (sempre ativo: os shaders não mudam)
+// Corte abaixo do plinto (sempre ativo: os shaders não mudam)
 renderer.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.4)];
 
 // Estado animável: as transições interpolam estes valores a partir de onde estiverem
-const stack = { s: 0 };                           // deslocamento da pilha (0 = casa completa)
 const fl = {};                                    // por piso: folga, opacidade, paredes, escondido
 [1, 2, 3].forEach(p => {
   fl[p] = { gap: 0, alpha: 1, full: 1, cut: 0, hold: false };
@@ -606,16 +608,15 @@ function layoutFloors() {
     const f = fl[p];
     const g = floorGroups[p];
     const ex = exteriors[p];
-    const y = (p - 1) * FH - stack.s + f.gap;
+    const y = (p - 1) * FH + f.gap;
     g.position.y = y;
-    // abaixo de -FH o piso está todo dentro do plinto
-    g.visible = !f.hold && f.alpha > 0.004 && y > -FH + 0.001;
+    g.visible = !f.hold && f.alpha > 0.004;
     ex.full.visible = f.full > 0.004;
     ex.cut.visible = f.cut > 0.004;
     if (!g.visible) return;
     units.push([g, f.alpha, y], [ex.cut, f.alpha * f.cut, y + 0.01], [ex.full, f.alpha * f.full, y + 0.02]);
   });
-  const ry = -stack.s + roofSt.gap;
+  const ry = roofSt.gap;
   roofSlab.position.y = ry;
   roofGroup.position.y = ry;
   roofSlab.visible = roofSt.alpha > 0.004;
@@ -629,51 +630,48 @@ function layoutFloors() {
 }
 
 // Prepara a transição para `mode` e devolve a duração (ms) para a câmara voar no mesmo tempo
+let lastMode = null;
+const modeIdx = m => (m === 'all' ? 4 : Number(m));
 function startFloorTransition(mode, instant, panels = false) {
   clockFreeze = null;
-  const sTo = mode === 'all' ? 0 : (Number(mode) - 1) * FH;
-  const steps = Math.abs(sTo - stack.s) / FH;
-  const toFromAll = mode === 'all' || [1, 2, 3].filter(p => floorGroups[p].visible).length > 1;
-  const D = instant ? 0 : toFromAll ? 1150 + 120 * Math.max(0, steps - 1) : 900 + 260 * Math.max(0, steps - 1);
+  const prev = lastMode ?? mode;
+  lastMode = mode;
+  const toFromAll = mode === 'all' || prev === 'all';
+  const steps = Math.abs(modeIdx(mode) - modeIdx(prev));
+  const D = instant ? 0 : toFromAll ? 1150 : 900 + 220 * Math.max(0, steps - 1);
   const tracks = [];
   const tw = (obj, key, to, delay, dur, ease) => {
     if (obj[key] !== to) tracks.push({ obj, key, from: obj[key], to, delay, dur, ease: EASE[ease] });
   };
-  tw(stack, 's', sTo, 0, D, 'move');
 
-  const wallsTo = mode === 'all' ? 1 : 0;
   const leaving = [];
-  const entering = [];
+  const entering = [];                            // [estado, opacidade final]
   [1, 2, 3].forEach(p => {
     const f = fl[p];
     const r1 = roleOf(p, mode);
+    const aTo = r1 === 'below' ? BELOW_ALPHA : 1;
+    const wTo = r1 === 'shown' && mode !== 'all' ? 0 : 1;           // paredes cortadas só no piso escolhido
     const wasVisible = floorGroups[p].visible;
     f.hold = false;
     if (!wasVisible) {
-      if (r1 !== 'shown') { f.alpha = 0; f.hold = true; return; }   // não atravessa a vista
-      f.full = wallsTo;
-      f.cut = 1 - wallsTo;
-      const yStack = (p - 1) * FH - stack.s;
-      if (yStack <= -FH + 0.01) { f.gap = 0; f.alpha = 1; }          // sobe de dentro do plinto
-      else { f.gap = yStack > 0 ? GAP : 0; f.alpha = 0; entering.push(f); }
+      if (r1 === 'above') { f.alpha = 0; f.hold = true; return; }   // não atravessa a vista
+      f.full = wTo;                                                  // pousa de cima, já com as paredes certas
+      f.cut = 1 - wTo;
+      f.gap = GAP;
+      f.alpha = 0;
+      entering.push([f, aTo]);
       return;
     }
-    if (r1 === 'shown') {
-      tw(f, 'gap', 0, 0, D, 'move');
-      tw(f, 'alpha', 1, 0, D * 0.5, 'fade');
-      tw(f, 'full', wallsTo, D * 0.18, D * 0.6, 'fade');
-      tw(f, 'cut', 1 - wallsTo, D * 0.18, D * 0.6, 'fade');
-    } else if (r1 === 'above') {
-      leaving.push(f);
-    } else {                                                            // afunda com a pilha
-      tw(f, 'gap', 0, 0, D * 0.6, 'move');
-      tw(f, 'alpha', 1, 0, D * 0.3, 'fade');
-    }
+    if (r1 === 'above') { leaving.push(f); return; }
+    tw(f, 'gap', 0, 0, D, 'move');
+    tw(f, 'alpha', aTo, 0, D * 0.5, 'fade');
+    tw(f, 'full', wTo, D * 0.18, D * 0.6, 'fade');
+    tw(f, 'cut', 1 - wTo, D * 0.18, D * 0.6, 'fade');
   });
   // cobertura: sai primeiro, volta por último
   if (mode === 'all') {
     if (!roofSlab.visible) { roofSt.gap = GAP_ROOF; roofSt.alpha = 0; }
-    entering.push(roofSt);
+    entering.push([roofSt, 1]);
   } else if (roofSlab.visible) {
     leaving.unshift(roofSt);
   } else {
@@ -688,10 +686,10 @@ function startFloorTransition(mode, instant, panels = false) {
     tw(f, 'gap', f === roofSt ? GAP_ROOF : GAP, d, D * 0.75, 'lift');
     tw(f, 'alpha', 0, d + (toFromAll ? 0 : D * 0.08), D * fadeOut, 'fade');
   });
-  entering.forEach((f, i) => {
+  entering.forEach(([f, aTo], i) => {
     const d = D * ((toFromAll ? 0.14 : 0.06) + 0.09 * i);
     tw(f, 'gap', 0, d, D * 0.8, 'land');
-    tw(f, 'alpha', 1, d, D * 0.5, 'fade');
+    tw(f, 'alpha', aTo, d, D * 0.5, 'fade');
   });
 
   const total = tracks.reduce((m, tr) => Math.max(m, tr.delay + tr.dur), 0);
@@ -705,7 +703,7 @@ const fl3idx = f => [1, 2, 3].find(p => fl[p] === f) ?? 4;
 function finishFloorAnim() {
   const fa = floorAnim;
   fa.tracks.forEach(tr => { tr.obj[tr.key] = tr.to; });
-  [1, 2, 3].forEach(p => { if (roleOf(p, fa.mode) !== 'shown') fl[p].hold = true; });
+  [1, 2, 3].forEach(p => { if (roleOf(p, fa.mode) === 'above') fl[p].hold = true; });
   floorAnim = null;
   layoutFloors();
   document.body.classList.remove('floor-anim');
@@ -2065,7 +2063,7 @@ function focusPet(id) {
   closePets();
   const pl = PLACES[petLoc[id]];
   const D = goToFloor(pl.floor);
-  const t = new THREE.Vector3(...pl.pos).add(new THREE.Vector3(0, 0.3, 0));
+  const t = new THREE.Vector3(...pl.pos).add(new THREE.Vector3(0, 0.3 + (FLOOR_Y_ALL[Number(pl.floor)] ?? 0), 0));
   flyTo(t.clone().add(new THREE.Vector3(-3.0, 3.0, 4.0)), t, false, D || null);
 }
 
@@ -2358,15 +2356,16 @@ function playIntro() {
   document.body.classList.add('intro');
   requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove('intro')));
   if (floorAnim) return;                           // ?focus= / ?roof=1 já puseram a casa a mexer
-  const units = [1, 2, 3].filter(p => roleOf(p, activeFloor) === 'shown').map(p => fl[p]);
-  if (activeFloor === 'all') units.push(roofSt);
+  // de baixo para cima: a base esbatida primeiro, o piso escolhido e a cobertura por último
+  const units = [1, 2, 3].filter(p => roleOf(p, activeFloor) !== 'above').map(p => [fl[p], fl[p].alpha]);
+  if (activeFloor === 'all') units.push([roofSt, 1]);
   const tracks = [];
-  units.forEach((f, i) => {
+  units.forEach(([f, aTo], i) => {
     f.gap = 2.6;
     f.alpha = 0;
     const delay = 160 + i * 150;
     tracks.push({ obj: f, key: 'gap', from: 2.6, to: 0, delay, dur: 1000, ease: EASE.land });
-    tracks.push({ obj: f, key: 'alpha', from: 0, to: 1, delay, dur: 520, ease: EASE.fade });
+    tracks.push({ obj: f, key: 'alpha', from: 0, to: aTo, delay, dur: 520, ease: EASE.fade });
   });
   floorAnim = { tracks, t0: performance.now(), dur: 160 + (units.length - 1) * 150 + 1000, mode: activeFloor };
   layoutFloors();
