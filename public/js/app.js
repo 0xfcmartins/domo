@@ -406,7 +406,7 @@ function startFloorAnim(mode, instant) {
       if (prev === 'all') add(p, y, toY, true);
       else if (p === Number(prev)) add(p, y, toY, true);                 // o piso atual sobe para a pilha
       else if (p < Number(prev)) add(p, toY, toY, true, 320, 0.02, 1);    // os de baixo crescem depois de o atual passar
-      else add(p, toY + 5 + i * 1.2, toY, true, (p - Number(prev)) * 110); // os de cima caem em cascata
+      else { add(p, toY + 5 + i * 1.2, toY, true, (p - Number(prev)) * 110); tracks[tracks.length - 1].back = true; }   // os de cima caem em cascata
       return;
     }
     const m = Number(mode);
@@ -416,7 +416,7 @@ function startFloorAnim(mode, instant) {
       else add(p, y, y + 8, false);                                       // os de cima levantam e saem
     } else {
       const a = Number(prev);
-      if (p === m && m > a) add(p, 3.5, 0, true, 160);                    // subir: o novo cai de cima
+      if (p === m && m > a) { add(p, 3.5, 0, true, 160); tracks[tracks.length - 1].back = true; }   // subir: o novo cai de cima
       else if (p === m) add(p, 0, 0, true);                               // descer: já está no lugar, é revelado
       else if (p === a && m < a) add(p, y, y + 8, false);                 // descer: o atual levanta e sai
       else if (p === a) add(p, y, y, false, 0, 1, 0.02, 0.4);             // subir: o atual encolhe para o chão
@@ -463,12 +463,13 @@ const ANIM_FREEZE = qs.get('animt') !== null ? Number(qs.get('animt')) : null;
 function stepFloorAnim(now) {
   if (ANIM_FREEZE !== null) now = floorAnim.t0 + ANIM_FREEZE * (floorAnim.dur + 220);
   const ease = x => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+  const easeBack = x => { const c1 = 1.15, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };   // aterra com um pequeno ressalto
   let done = true;
   const fa = floorAnim;
   fa.tracks.forEach(tr => {
     const k = THREE.MathUtils.clamp((now - fa.t0 - tr.delay) / (fa.dur * tr.durF), 0, 1);
     if (k < 1) done = false;
-    tr.g.position.y = tr.fromY + (tr.toY - tr.fromY) * ease(k);
+    tr.g.position.y = tr.fromY + (tr.toY - tr.fromY) * (tr.back ? easeBack(k) : ease(k));
     tr.g.scale.y = tr.fromS + (tr.toS - tr.fromS) * ease(k);
     // quase espalmado parece uma "panqueca": esconde até ter altura legível
     if (tr.fromS !== 1 || tr.toS !== 1) tr.g.visible = tr.g.scale.y > 0.12;
@@ -795,8 +796,14 @@ window.addEventListener('pointerup', (e) => {
 });
 
 let lastMotion = 0;
+let lastFrameT = performance.now();
+let petFrame = false;
 function animate() {
   requestAnimationFrame(animate);
+  // tempo real entre frames: as animações têm a mesma velocidade a 30 ou a 60 fps
+  const tNow = performance.now();
+  const dt = Math.min(0.1, (tNow - lastFrameT) / 1000);
+  lastFrameT = tNow;
 
   let moving = false;
   Object.entries(state.devices).forEach(([k, dev]) => {
@@ -807,7 +814,7 @@ function animate() {
       const m = part.mesh;
       const d = target - m.scale.y;
       if (Math.abs(d) < 0.001) return;
-      m.scale.y = Math.abs(d) < 0.004 ? target : m.scale.y + d * 0.12;
+      m.scale.y = Math.abs(d) < 0.004 ? target : THREE.MathUtils.damp(m.scale.y, target, 7.5, dt);
       m.position.y = (part.baseY + part.baseH / 2) - (part.baseH * m.scale.y) / 2;
       moving = true;
     });
@@ -815,13 +822,17 @@ function animate() {
   if (moving) invalidateShadows();
 
   if (fly) {
-    camera.position.lerp(fly.pos, 0.08);
-    controls.target.lerp(fly.target, 0.08);
+    const kf = 1 - Math.exp(-5 * dt);
+    camera.position.lerp(fly.pos, kf);
+    controls.target.lerp(fly.target, kf);
     // termina quando chega (ou por segurança ao fim de ~3 s), para o render a pedido voltar a parar
-    if ((camera.position.distanceTo(fly.pos) < 0.02 && controls.target.distanceTo(fly.target) < 0.02) || ++fly.frames > 180) fly = null;
+    fly.time = (fly.time || 0) + dt;
+    if ((camera.position.distanceTo(fly.pos) < 0.02 && controls.target.distanceTo(fly.target) < 0.02) || fly.time > 3) fly = null;
     requestRender();
   }
   if (floorAnim) { stepFloorAnim(performance.now()); requestRender(); moving = true; }
+  const petsActive = typeof updatePets === 'function' && updatePets(dt, tNow);
+  if (petsActive) requestRender();
   const damping = controls.update();
   if (damping) requestRender();
   if (flashHelper) flashHelper.update();
@@ -836,6 +847,11 @@ function animate() {
     requestRender(1);
   }
 
+  // só os animais a mexer: chega desenhar a 30 fps
+  if (petsActive && !fly && !floorAnim && !controlsActive && !damping && !moving && !ambient) {
+    petFrame = !petFrame;
+    if (petFrame) return;
+  }
   // no modo ambiente a rotação desenha a 20 fps (1 em cada 3 frames)
   if (ambient && controls.autoRotate && !fly && !floorAnim) {
     ambientFrame = (ambientFrame + 1) % 3;
@@ -1414,56 +1430,109 @@ function petMesh(group, geo, mat, x, y, z, sx = 1, sy = 1, sz = 1) {
   const o = new THREE.Mesh(geo, mat);
   o.position.set(x, y, z);
   o.scale.set(sx, sy, sz);
-  o.castShadow = true;
   group.add(o);
   return o;
 }
 const SPH = new THREE.SphereGeometry(1, 18, 14);
+const LEG = new THREE.CylinderGeometry(1, 1, 1, 8);
 const mat = c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.95 });
 const matEye = new THREE.MeshStandardMaterial({ color: 0x141010, roughness: 0.4 });
+// Sombra suave por baixo (os animais não projetam sombra no mapa de sombras: andam sem obrigar a recalculá-lo)
+const blobTex = (() => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  r.addColorStop(0, 'rgba(0,0,0,0.55)');
+  r.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = r;
+  g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+})();
+function addBlob(g, w, d) {
+  const b = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false }));
+  b.rotation.x = -Math.PI / 2;
+  b.position.y = 0.012;
+  g.add(b);
+}
+// Pata com pivô na anca, para poder balançar ao andar
+function addLeg(g, m, x, z, hip, len, r) {
+  const pivot = new THREE.Group();
+  pivot.position.set(x, hip, z);
+  const leg = new THREE.Mesh(LEG, m);
+  leg.scale.set(r, len, r);
+  leg.position.y = -len / 2;
+  pivot.add(leg);
+  g.add(pivot);
+  return pivot;
+}
+// Spitz (Lucky dourado médio, Vicky preta anã): corpo fofo, juba, orelhas bicudas, cauda enrolada
 function buildSpitz(body, chest, scale) {
   const g = new THREE.Group();
+  const rig = new THREE.Group();          // tudo o que balança ao andar
+  g.add(rig);
   const mb = mat(body);
   const mc = mat(chest);
-  petMesh(g, SPH, mb, 0, 0.24, 0, 0.23, 0.17, 0.17);              // corpo
-  petMesh(g, SPH, mc, 0.17, 0.30, 0, 0.12, 0.16, 0.16);           // juba/peito
-  petMesh(g, SPH, mb, 0.26, 0.42, 0, 0.11, 0.11, 0.11);           // cabeça
-  petMesh(g, SPH, mc, 0.36, 0.39, 0, 0.06, 0.04, 0.045);          // focinho
-  petMesh(g, SPH, matEye, 0.42, 0.40, 0, 0.018, 0.018, 0.018);    // nariz
+  petMesh(rig, SPH, mb, 0, 0.24, 0, 0.23, 0.17, 0.17);
+  petMesh(rig, SPH, mc, 0.17, 0.30, 0, 0.12, 0.16, 0.16);
+  const head = new THREE.Group();
+  head.position.set(0.26, 0.42, 0);
+  rig.add(head);
+  petMesh(head, SPH, mb, 0, 0, 0, 0.11, 0.11, 0.11);
+  petMesh(head, SPH, mc, 0.10, -0.03, 0, 0.06, 0.04, 0.045);
+  petMesh(head, SPH, matEye, 0.16, -0.02, 0, 0.018, 0.018, 0.018);
+  const legs = [];
   [-1, 1].forEach(sd => {
     const ear = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.09, 10), mb);
-    ear.position.set(0.24, 0.53, sd * 0.055);
-    ear.castShadow = true;
-    g.add(ear);
-    petMesh(g, SPH, matEye, 0.33, 0.45, sd * 0.045, 0.014, 0.014, 0.014);
-    [0.12, -0.12].forEach(lx => petMesh(g, new THREE.CylinderGeometry(0.03, 0.03, 0.14, 8), mc, lx, 0.07, sd * 0.08));
+    ear.position.set(-0.02, 0.11, sd * 0.055);
+    head.add(ear);
+    petMesh(head, SPH, matEye, 0.07, 0.03, sd * 0.045, 0.014, 0.014, 0.014);
+    legs.push(addLeg(g, mc, 0.12, sd * 0.08, 0.15, 0.15, 0.03));
+    legs.push(addLeg(g, mc, -0.12, sd * 0.08, 0.15, 0.15, 0.03));
   });
-  const tail = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.045, 8, 16, Math.PI * 1.4), mb);
-  tail.position.set(-0.2, 0.40, 0);
-  tail.rotation.set(0, Math.PI / 2, 0.6);
-  tail.castShadow = true;
-  g.add(tail);
+  const tail = new THREE.Group();
+  tail.position.set(-0.2, 0.36, 0);
+  const tailMesh = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.045, 8, 16, Math.PI * 1.4), mb);
+  tailMesh.rotation.set(0, Math.PI / 2, 0.6);
+  tailMesh.position.y = 0.04;
+  tail.add(tailMesh);
+  rig.add(tail);
+  addBlob(g, 0.62, 0.42);
   g.scale.setScalar(scale);
+  g.userData = { legs, tail, rig, head, stride: 14 };
   return g;
 }
+// Persa (Simba amarelo, Snow branco/preto): corpo redondo, cara achatada, cauda farta
 function buildPersian(base, patch) {
   const g = new THREE.Group();
+  const rig = new THREE.Group();
+  g.add(rig);
   const mb = mat(base);
   const mp = patch ? mat(patch) : mb;
-  petMesh(g, SPH, mb, 0, 0.17, 0, 0.19, 0.14, 0.14);              // corpo fofo
-  petMesh(g, SPH, mp, -0.06, 0.22, 0, 0.12, 0.10, 0.13);          // dorso (malha na Snow)
-  petMesh(g, SPH, mp, 0.17, 0.27, 0, 0.11, 0.105, 0.115);         // cabeça redonda
-  petMesh(g, SPH, mb, 0.25, 0.25, 0, 0.04, 0.035, 0.05);          // cara achatada
-  petMesh(g, SPH, matEye, 0.275, 0.25, 0, 0.012, 0.012, 0.012);   // nariz
+  petMesh(rig, SPH, mb, 0, 0.17, 0, 0.19, 0.13, 0.14);
+  petMesh(rig, SPH, mp, -0.06, 0.21, 0, 0.12, 0.10, 0.13);
+  const head = new THREE.Group();
+  head.position.set(0.17, 0.27, 0);
+  rig.add(head);
+  petMesh(head, SPH, mp, 0, 0, 0, 0.11, 0.105, 0.115);
+  petMesh(head, SPH, mb, 0.08, -0.02, 0, 0.04, 0.035, 0.05);
+  petMesh(head, SPH, matEye, 0.105, -0.02, 0, 0.012, 0.012, 0.012);
+  const legs = [];
   [-1, 1].forEach(sd => {
     const ear = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.05, 8), mp);
-    ear.position.set(0.15, 0.37, sd * 0.06);
+    ear.position.set(-0.02, 0.10, sd * 0.06);
     ear.rotation.x = sd * 0.35;
-    ear.castShadow = true;
-    g.add(ear);
-    petMesh(g, SPH, new THREE.MeshStandardMaterial({ color: 0xc58a2c, roughness: 0.3 }), 0.25, 0.29, sd * 0.04, 0.014, 0.014, 0.014);
+    head.add(ear);
+    petMesh(head, SPH, new THREE.MeshStandardMaterial({ color: 0xc58a2c, roughness: 0.3 }), 0.08, 0.02, sd * 0.04, 0.014, 0.014, 0.014);
+    legs.push(addLeg(g, mb, 0.09, sd * 0.07, 0.09, 0.09, 0.028));
+    legs.push(addLeg(g, mb, -0.09, sd * 0.07, 0.09, 0.09, 0.028));
   });
-  petMesh(g, SPH, mp, -0.22, 0.18, 0.06, 0.14, 0.05, 0.05).rotation.y = 0.5;   // cauda farta
+  const tail = new THREE.Group();
+  tail.position.set(-0.17, 0.18, 0);
+  petMesh(tail, SPH, mp, -0.08, 0.02, 0, 0.13, 0.05, 0.05);
+  rig.add(tail);
+  addBlob(g, 0.5, 0.34);
+  g.userData = { legs, tail, rig, head, stride: 11 };
   return g;
 }
 const PET_MODELS = {
@@ -1472,31 +1541,102 @@ const PET_MODELS = {
   simba: () => buildPersian(0xe9bd6c),
   snow: () => buildPersian(0xf4f4f2, 0x2a2828)
 };
+const petRt = {};   // estado de animação por animal
 PETS.forEach(p => {
   const a = new THREE.Object3D();
   floorGroups[1].add(a);
   const m = PET_MODELS[p.id]();
-  m.rotation.y = -Math.PI / 2.6;
   a.add(m);
+  a.rotation.y = Math.random() * Math.PI * 2;
   petAnchors[p.id] = a;
+  petRt[p.id] = { model: m, walk: null, wagUntil: 0, phase: Math.random() * 6 };
   sceneObjects[`pet_${p.id}`] = { mesh: a };
 });
 
+// ---- Andar (animação procedural, independente da taxa de frames) ----
+const PLACE_RADIUS = { jardimA: 1.0, jardimB: 0.8, jardimC: 0.7 };
+function walkTo(id, x, z, speed = 0.55) {
+  const a = petAnchors[id];
+  const from = new THREE.Vector2(a.position.x, a.position.z);
+  const to = new THREE.Vector2(x, z);
+  const dist = from.distanceTo(to);
+  if (dist < 0.05) return;
+  a.rotation.y = Math.atan2(-(to.y - from.y), to.x - from.x);   // o modelo olha para +x
+  petRt[id].walk = { from, to, t0: performance.now(), dur: (dist / speed) * 1000 };
+}
+function randomSpot(id) {
+  const key = petLoc[id];
+  const c = PLACES[key].pos;
+  const r = PLACE_RADIUS[key] ?? 0.45;
+  const ang = Math.random() * Math.PI * 2;
+  const d = r * (0.35 + Math.random() * 0.65);
+  return [c[0] + Math.cos(ang) * d, c[2] + Math.sin(ang) * d];
+}
+const petVisible = id => !!petAnchors[id].parent?.visible;
+// de vez em quando um animal visível dá uns passos ou abana a cauda
+function petWanderTick() {
+  if (document.hidden) return;
+  const idle = PETS.filter(p => petVisible(p.id) && !petRt[p.id].walk);
+  if (!idle.length) return;
+  const p = idle[Math.floor(Math.random() * idle.length)];
+  if (Math.random() < 0.7) walkTo(p.id, ...randomSpot(p.id), p.species === 'cão' ? 0.6 : 0.4);
+  else petRt[p.id].wagUntil = performance.now() + 1600;
+  requestRender();
+}
+setInterval(petWanderTick, 15000);
+
+const smooth01 = x => x * x * (3 - 2 * x);
+function updatePets(dt, now) {
+  let active = false;
+  PETS.forEach(p => {
+    const rt = petRt[p.id];
+    const a = petAnchors[p.id];
+    const u = rt.model.userData;
+    if (!petVisible(p.id)) { rt.walk = null; return; }
+    let walking = false;
+    if (rt.walk) {
+      const w = rt.walk;
+      const k = Math.min(1, (now - w.t0) / w.dur);
+      const e = smooth01(k);
+      a.position.x = w.from.x + (w.to.x - w.from.x) * e;
+      a.position.z = w.from.y + (w.to.y - w.from.y) * e;
+      walking = k < 1;
+      if (!walking) rt.walk = null;
+    }
+    const wag = now < rt.wagUntil;
+    if (walking || wag) {
+      rt.phase += dt * u.stride;
+      active = true;
+    }
+    const s = walking ? Math.sin(rt.phase) : 0;
+    u.legs.forEach((leg, i) => { leg.rotation.z = THREE.MathUtils.damp(leg.rotation.z, (i % 2 ? s : -s) * 0.55, 18, dt); });
+    u.rig.position.y = THREE.MathUtils.damp(u.rig.position.y, walking ? Math.abs(Math.sin(rt.phase)) * 0.018 : 0, 18, dt);
+    u.head.rotation.z = THREE.MathUtils.damp(u.head.rotation.z, walking ? Math.sin(rt.phase * 0.5) * 0.06 : 0, 10, dt);
+    u.tail.rotation.x = THREE.MathUtils.damp(u.tail.rotation.x, walking || wag ? Math.sin(now * 0.018) * 0.5 : 0, 14, dt);
+    if (!walking && !wag && Math.abs(u.tail.rotation.x) + Math.abs(u.legs[0].rotation.z) > 0.01) active = true;   // a assentar
+  });
+  return active;
+}
+
 let petLoc = petsAt(simHour());
-function placePets() {
+function placePets(initial = false) {
+  const prevLoc = petLoc;
   petLoc = petsAt(simHour());
   PETS.forEach(p => {
     const pl = PLACES[petLoc[p.id]];
     const a = petAnchors[p.id];
     const fg = floorGroups[Number(pl.floor)];
-    if (a.parent !== fg) fg.add(a);
-    a.position.set(...pl.pos);
-    // pequeno afastamento quando dois animais estão no mesmo sítio
     const same = PETS.filter(q => petLoc[q.id] === petLoc[p.id]);
     const k = same.findIndex(q => q.id === p.id);
-    a.position.x += k * 0.5;
+    const tx = pl.pos[0] + k * 0.5;
+    const tz = pl.pos[2];
+    if (!initial && a.parent === fg && prevLoc[p.id] !== petLoc[p.id] && petVisible(p.id)) {
+      walkTo(p.id, tx, tz, p.species === 'cão' ? 0.75 : 0.5);   // muda de sítio a andar
+      return;
+    }
+    if (a.parent !== fg) fg.add(a);
+    a.position.set(tx, pl.pos[1], tz);
   });
-  invalidateShadows();
 }
 
 // Etiquetas dos animais no 3D
@@ -1616,7 +1756,7 @@ document.getElementById('pets-open').addEventListener('click', () => (document.b
 document.getElementById('pets-close').addEventListener('click', closePets);
 document.querySelectorAll('.floor-btn').forEach(b => b.addEventListener('click', closePets));
 document.getElementById('energy-open').addEventListener('click', closePets);
-placePets();
+placePets(true);
 setInterval(() => {
   placePets();
   updateLabelContent();
@@ -1746,6 +1886,23 @@ if (params.get('stats')) setTimeout(() => {
 if (params.get('cam')) { const c = params.get('cam').split(',').map(Number); flyTo(c.slice(0, 3), c.slice(3, 6), true); }   // depuração: ?cam=x,y,z,tx,ty,tz
 if (params.get('view') === 'top') flyTo([0, 26, -0.01], [0, 0, 0], true);   // planta (validação), jardim em cima como na planta
 if (params.get('roof') === '1') window.toggleRoof();
+// Abertura: a casa monta-se em cascata e os painéis entram dos lados
+function playIntro() {
+  if (params.get('anim') === '0' || params.get('from') || params.get('ambient') === '1') return;
+  const vis = [1, 2, 3].filter(p => floorGroups[p].visible);
+  const tracks = vis.map((p, i) => {
+    const g = floorGroups[p];
+    const toY = g.position.y;
+    g.position.y = toY + 5 + i * 1.4;
+    return { g, fromY: g.position.y, toY, endVisible: true, delay: 120 + i * 150, fromS: 1, toS: 1, durF: 1.15, back: true };
+  });
+  const isAll = activeFloor === 'all';
+  if (isAll) [1, 2, 3].forEach(p => { exteriors[p].full.scale.y = 1.15 / 3.1; });
+  floorAnim = { tracks, t0: performance.now(), dur: 700, mode: activeFloor, toAll: isAll, fromAll: false, CUT: 1.15 / 3.1, roofFrom: isAll ? 7 : 0, roofTo: 0 };
+  document.body.classList.add('floor-anim', 'intro');
+  requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove('intro')));
+}
+playIntro();
 if (params.get('energy') === '1') openEnergy();
 if (params.get('pets') === '1') openPets();
 if (params.get('settings') === '1') toggleSettings(true);   // abrir já as definições             // abrir já o painel dos animais   // abrir já o painel de energia

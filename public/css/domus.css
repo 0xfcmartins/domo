@@ -1423,3 +1423,9 @@ body.hide-wx .wx-pill { display: none !important; }
 }
 .settings-panel .seg.mini button { padding: 0 9px; white-space: nowrap; }
 .settings-panel .set-row > span:first-child { min-width: 0; }
+
+/* abertura: os painéis entram dos lados */
+body.intro .left-col { opacity: 0; transform: translateX(-28px); }
+body.intro .right-col { opacity: 0; transform: translateX(28px); }
+body.intro .bottom-row { opacity: 0; transform: translateY(28px); }
+body.intro .topbar { opacity: 0; transform: translateY(-16px); }
