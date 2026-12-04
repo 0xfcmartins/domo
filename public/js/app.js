@@ -1139,6 +1139,7 @@ function drawEnergyChart() {
 let gridSig = '';
 const tileEls = new Map();
 function updateAll() {
+  if (DEMO) demoApply();                          // o servidor não desfaz o modo de teste
   const c = state.climate;
   document.getElementById('target-temp').textContent = c.targetTemp.toFixed(1);
 
@@ -1336,6 +1337,7 @@ function updateLabelPositions() {
     if (!visible) { L.el.style.display = 'none'; L.box = null; L.line.style.display = 'none'; L.dot.style.display = 'none'; return; }
     L.el.style.display = '';
     const lw = L.el.offsetWidth;
+    L.w0 = lw;
     L.anchor = { x: ax, y: ay };
     L.box = { x: (_lv.x * 0.5 + 0.5) * w - lw / 2, y: Math.min((-_lv.y * 0.5 + 0.5) * h - 36, ay - 52), w: lw, h: 36 };
   });
@@ -1362,7 +1364,7 @@ function updateLabelPositions() {
     L.line.setAttribute('y2', a.y.toFixed(1));
     L.dot.setAttribute('cx', a.x.toFixed(1));
     L.dot.setAttribute('cy', a.y.toFixed(1));
-    const hidden = L.el.offsetParent === null || getComputedStyle(L.el).display === 'none';
+    const hidden = L.w0 === 0;                    // etiqueta escondida por CSS (sem getComputedStyle a cada frame)
     L.line.style.display = hidden ? 'none' : '';
     L.dot.style.display = hidden ? 'none' : '';
   });
@@ -1436,6 +1438,8 @@ function animate() {
   if (fly) { stepFly(); requestRender(); }
   const petsActive = typeof updatePets === 'function' && updatePets(dt, tNow);
   const wxActive = typeof updateWeatherFx === 'function' && updateWeatherFx(dt, tNow);
+  const devActive = typeof updateDeviceFx === 'function' && updateDeviceFx(dt);
+  if (devActive) requestRender();
   if (wxActive) requestRender();
   if (petsActive) requestRender();
   // Modo ambiente: a câmara balança devagar à volta da casa (±18° em ~70 s, leve aproximação)
@@ -1474,7 +1478,7 @@ function animate() {
   }
 
   // só os animais a mexer: chega desenhar a 30 fps
-  if (petsActive && !wxActive && !fly && !floorAnim && !controlsActive && !damping && !moving && !ambient) {
+  if (petsActive && !wxActive && !devActive && !fly && !floorAnim && !controlsActive && !damping && !moving && !ambient) {
     petFrame = !petFrame;
     if (petFrame) return;
   }
@@ -2236,6 +2240,116 @@ function petWanderTick() {
 setInterval(petWanderTick, 15000);
 
 const smooth01 = x => x * x * (3 - 2 * x);
+// ---------------------------------------------------------------------------
+// Animações dos dispositivos: cortinados em onda (abrir/fechar) e "vento" do AC ligado.
+// ---------------------------------------------------------------------------
+var acFx = null;          // key -> { ribbons: [] }  (criado na 1.ª vez)
+function makeWindTextures() {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 16;
+  const g = c.getContext('2d');
+  for (let i = 0; i < 7; i++) {                 // traços de ar soltos que vão deslizar
+    const x = Math.random() * 256;
+    const w = 30 + Math.random() * 60;
+    const gr = g.createLinearGradient(x, 0, x + w, 0);
+    gr.addColorStop(0, 'rgba(255,255,255,0)');
+    gr.addColorStop(0.5, 'rgba(255,255,255,0.95)');
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr;
+    g.fillRect(x, 3 + Math.random() * 6, w, 5);
+  }
+  const map = new THREE.CanvasTexture(c);
+  map.wrapS = THREE.RepeatWrapping;
+  const a = document.createElement('canvas');
+  a.width = 64; a.height = 4;
+  const ga = a.getContext('2d');
+  const gra = ga.createLinearGradient(0, 0, 64, 0);   // aparece à saída do AC e dissolve-se
+  gra.addColorStop(0, '#000'); gra.addColorStop(0.12, '#fff'); gra.addColorStop(0.6, '#888'); gra.addColorStop(1, '#000');
+  ga.fillStyle = gra;
+  ga.fillRect(0, 0, 64, 4);
+  return { map, alpha: new THREE.CanvasTexture(a) };
+}
+function initAcFx() {
+  acFx = {};
+  const tex = makeWindTextures();
+  Object.entries(state.devices).filter(([, d]) => d.type === 'ac').forEach(([key]) => {
+    const o = sceneObjects[key];
+    if (!o?.mesh) return;
+    const ribbons = [];
+    for (let r = 0; r < 4; r++) {
+      // fita curva: sai em frente (z local) e desce devagar
+      const geo = new THREE.PlaneGeometry(1, 0.16, 24, 1);
+      const p = geo.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        const u = p.getX(i) + 0.5;               // 0..1 ao longo do jato
+        const len = 1.6 + r * 0.25;
+        p.setXYZ(i, (r - 1.5) * 0.2, -0.08 - u * u * 0.9 + p.getY(i) * 0.4, 0.14 + u * len);
+      }
+      geo.computeVertexNormals();
+      const map = tex.map.clone();
+      map.repeat.set(1.5, 1);
+      map.offset.x = Math.random();
+      const mat = new THREE.MeshBasicMaterial({ map, alphaMap: tex.alpha, color: 0x7cc8f2, transparent: true, opacity: 0.0, depthWrite: false, side: THREE.DoubleSide });
+      const m = new THREE.Mesh(geo, mat);
+      m.visible = false;
+      m.userData.speed = 0.55 + r * 0.08;
+      o.mesh.add(m);
+      ribbons.push(m);
+    }
+    acFx[key] = { ribbons, level: 0 };
+  });
+}
+// devolve true enquanto algo se mexe (o ciclo continua a desenhar)
+function updateDeviceFx(dt) {
+  let active = false;
+  ['cortina_sala', 'cortina_suite'].forEach(k => {
+    const o = sceneObjects[k];
+    const d = state.devices[k];
+    if (!o?.panels || !d) return;
+    const want = d.state ? 1 : 0;                 // aberto = franzido junto ao bordo
+    if (Math.abs(o.curtainT - want) < 0.001) return;
+    o.curtainT = THREE.MathUtils.damp(o.curtainT, want, 2.2, dt);
+    if (Math.abs(o.curtainT - want) < 0.002) o.curtainT = want;
+    const t = o.curtainT;
+    o.panels.forEach(m => {
+      const u = m.userData;
+      m.scale.x = THREE.MathUtils.lerp(u.closedW, u.openW, t) * u.dir;
+      m.scale.z = THREE.MathUtils.lerp(0.045, 0.09, t);   // estendido: dobras suaves; franzido: fundas
+    });
+    active = true;
+  });
+  if (!acFx) initAcFx();
+  Object.entries(acFx).forEach(([k, fx]) => {
+    const d = state.devices[k];
+    const on = !!d?.state && (!d.offline || DEMO);
+    const target = on && (activeFloor === 'all' || activeFloor === d.floor) ? 1 : 0;
+    if (target === 0 && fx.level === 0) return;
+    fx.level = THREE.MathUtils.damp(fx.level, target, 3, dt);
+    if (fx.level < 0.01 && target === 0) fx.level = 0;
+    fx.ribbons.forEach(m => {
+      m.visible = fx.level > 0;
+      m.material.opacity = 0.9 * fx.level;
+      m.material.map.offset.x -= dt * m.userData.speed;
+    });
+    active = true;
+  });
+  return active;
+}
+
+// ?demo=1: modo de teste — liga/desliga todos os dispositivos a cada 8 s, só neste ecrã
+// (inclui planeados e offline; nada é enviado ao servidor)
+var DEMO = qs.get('demo') === '1';
+var demoOn = true;
+function demoApply() {
+  Object.values(state.devices).forEach(d => {
+    if (['camera', 'hub', 'solar'].includes(d.type)) return;
+    setDeviceState(d, demoOn);
+  });
+}
+if (DEMO) {
+  setInterval(() => { demoOn = !demoOn; demoApply(); updateAll(); requestRender(); }, 8000);
+}
+
 function updatePets(dt, now) {
   let active = false;
   PETS.forEach(p => {

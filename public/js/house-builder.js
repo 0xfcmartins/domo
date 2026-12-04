@@ -439,6 +439,30 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
     anchor(key, body);
   }
 
+  // Cortinado em onda (S): plano com dobras sinusoidais, preso a um bordo. A app anima a largura
+  // (aberto = franzido junto ao bordo, fechado = estendido) e a profundidade das dobras.
+  // panels: [bordoX, sentido (+1/-1), larguraAberta, larguraFechada]
+  const waveGeo = (() => {
+    const g = new THREE.PlaneGeometry(1, 2.30, 64, 1);
+    g.translate(0.5, 0, 0);                     // x de 0 (bordo preso) a 1 (bordo livre)
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin(p.getX(i) * Math.PI * 2 * 7) * 0.5);
+    g.computeVertexNormals();
+    return g;
+  })();
+  function addWaveCurtains(group, key, panels, z, mat) {
+    const list = panels.map(([edge, dir, openW, closedW]) => {
+      const m = new THREE.Mesh(waveGeo, mat);
+      m.position.set(edge, 1.20, z);
+      m.userData = { key, openW, closedW, dir };
+      m.scale.set(openW * dir, 1, 0.09);        // começa aberto; a app ajusta ao estado
+      m.castShadow = false;
+      group.add(m);
+      interactiveMeshes.push(m);
+      return m;
+    });
+    sceneObjects[key] = Object.assign(sceneObjects[key] || {}, { mesh: list[0], panels: list, curtainT: 1 });
+  }
   function addAC(group, key, x, y, z, rotY) {
     const mesh = addBox(group, 0.95, 0.28, 0.22, x, y, z, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25 }));
     mesh.rotation.y = rotY;
@@ -658,10 +682,7 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   }
   // Cortinados leves junto ao envidraçado
   const matSheer = new THREE.MeshStandardMaterial({ color: 0xefe7db, roughness: 1, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
-  [2.78, -0.02].forEach((cx, i) => {
-    const c = addBox(p2, 0.50, 2.30, 0.05, cx, 1.20, ZF - 0.22, matSheer);
-    if (i === 0) anchor('cortina_sala', c);
-  });
+  addWaveCurtains(p2, 'cortina_sala', [[3.05, -1, 0.50, 1.62], [-0.15, 1, 0.50, 1.62]], ZF - 0.22, matSheer);
   // Roborock Qrevo ProX (na base, junto ao móvel da TV) + Smart Home Hub
   anchor('roborock', addCylinder(p2, 0.18, 0.10, 2.55, 0.18, 2.55, new THREE.MeshStandardMaterial({ color: 0x2b2c2f, roughness: 0.35, metalness: 0.2 })));
   anchor('smart_hub', addBox(p2, 0.14, 0.05, 0.14, W / 2 - 0.25, 0.445, 3.30, matWhiteMatte));
@@ -841,8 +862,7 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   addOpeningBlind(p3, 'estore_suite', 0.98, 2.08, ZF + 0.12);
   // Cortinados da suíte (Suite Curtain)
   const matSheer3 = new THREE.MeshStandardMaterial({ color: 0xefe7db, roughness: 1, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
-  anchor('cortina_suite', addBox(p3, 0.45, 2.30, 0.05, 2.40, 1.20, ZF - 0.22, matSheer3));
-  addBox(p3, 0.45, 2.30, 0.05, -2.30, 1.20, ZF - 0.22, matSheer3);
+  addWaveCurtains(p3, 'cortina_suite', [[2.625, -1, 0.45, 1.66], [-2.525, 1, 0.45, 1.69]], ZF - 0.22, matSheer3);
   addOpeningBlind(p3, 'estore_suite', -1.95, -0.85, ZF + 0.12);      // 2.º vão da suíte
   addOpeningBlind(p3, 'estore_q1', 0.90, 2.00, ZB - 0.12);
   addOpeningBlind(p3, 'estore_q2', -1.95, -0.85, ZB - 0.12);
