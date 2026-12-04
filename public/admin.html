@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Casa E · Administração</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23bfe59a' d='M12 3 2 11h3v9h5v-6h4v6h5v-9h3z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/admin.css">
+</head>
+<body>
+  <aside class="nav">
+    <div class="brand">
+      <svg viewBox="0 0 24 24"><path d="M12 3 2 11h3v9h5v-6h4v6h5v-9h3z"/></svg>
+      <div><b>Garden Prestige</b><small>Casa E · administração</small></div>
+    </div>
+    <nav id="nav">
+      <button data-view="overview" class="active">Visão geral</button>
+      <button data-view="devices">Dispositivos</button>
+      <button data-view="energy">Energia</button>
+      <button data-view="pets">Animais</button>
+      <button data-view="ha">Home Assistant</button>
+      <button data-view="settings">Definições do tablet</button>
+      <button data-view="log">Registo</button>
+    </nav>
+    <div class="nav-foot">
+      <div id="conn" class="pill">a ligar…</div>
+      <a href="/" target="_blank">Abrir o tablet ↗</a>
+      <a href="/operador" target="_blank">Abrir o operador ↗</a>
+    </div>
+  </aside>
+
+  <main>
+    <div id="pin-bar" class="pin-bar" hidden>
+      <span>Este servidor pede um PIN para alterações.</span>
+      <input id="pin" type="password" inputmode="numeric" placeholder="PIN" autocomplete="off">
+      <button id="pin-save" class="btn">Guardar</button>
+    </div>
+
+    <!-- VISÃO GERAL -->
+    <section id="v-overview" class="view">
+      <header><h1>Visão geral</h1><p id="ov-date"></p></header>
+      <div class="kpis" id="ov-kpis"></div>
+      <div class="grid2">
+        <div class="card"><h2>Acesso rápido</h2><div id="ov-quick" class="ctl-grid"></div></div>
+        <div class="card"><h2>Energia hoje <span class="tag sim">simulado</span></h2><div id="ov-energy"></div></div>
+        <div class="card"><h2>Atenção</h2><ul id="ov-alerts" class="list"></ul></div>
+        <div class="card"><h2>Meteorologia</h2><div id="ov-weather" class="muted">a carregar…</div></div>
+      </div>
+    </section>
+
+    <!-- DISPOSITIVOS -->
+    <section id="v-devices" class="view" hidden>
+      <header>
+        <h1>Dispositivos</h1>
+        <p>Controlo, ligação ao Home Assistant, planeado e acesso rápido (máx. 6). As alterações aplicam-se logo no tablet.</p>
+      </header>
+      <div class="toolbar">
+        <input id="dev-q" type="search" placeholder="Procurar…">
+        <div class="seg" id="dev-floor">
+          <button data-f="" class="active">Todos</button><button data-f="1">R/C</button><button data-f="2">Piso 2</button><button data-f="3">Piso 3</button><button data-f="roof">Cobertura</button>
+        </div>
+      </div>
+      <div class="card flush"><table class="tbl" id="dev-table"></table></div>
+    </section>
+
+    <!-- ENERGIA -->
+    <section id="v-energy" class="view" hidden>
+      <header><h1>Energia <span class="tag sim">simulado</span></h1><p>Perfil de exemplo (6,55 kWp) até haver inversor Fox-ESS e contador ligados ao Home Assistant.</p></header>
+      <div class="kpis" id="en-kpis"></div>
+      <div class="card"><h2>Hoje · solar e consumo (W)</h2><svg id="en-day" viewBox="0 0 960 240" class="chart"></svg>
+        <div class="legend"><span class="l-solar">Solar</span><span class="l-load">Consumo</span><span class="l-ev">Carro</span><span class="now-l">agora</span></div></div>
+      <div class="grid2">
+        <div class="card"><h2>Últimos 7 dias (kWh)</h2><svg id="en-week" viewBox="0 0 460 200" class="chart"></svg></div>
+        <div class="card"><h2>Repartição de hoje</h2><div id="en-split"></div></div>
+      </div>
+    </section>
+
+    <!-- ANIMAIS -->
+    <section id="v-pets" class="view" hidden>
+      <header><h1>Animais</h1><p>As posições no tablet são uma simulação. A deteção real chega com as câmaras (Frigate / Tapo via Home Assistant).</p></header>
+      <div class="pets" id="pets"></div>
+      <div class="card"><h2>Rotina e cuidados <span class="tag sim">exemplo</span></h2><ul class="list" id="pet-care"></ul></div>
+    </section>
+
+    <!-- HOME ASSISTANT -->
+    <section id="v-ha" class="view" hidden>
+      <header><h1>Home Assistant</h1><p>O HA liga ao SmartThings (e Shelly, Tapo, Wallbox…). Este dashboard lê as entidades do HA e envia comandos por ele.</p></header>
+      <div class="grid2">
+        <div class="card"><h2>Ligação</h2><div id="ha-status"></div></div>
+        <div class="card"><h2>Como ligar</h2>
+          <ol class="steps">
+            <li>Arranca o HA: <code>docker compose up -d homeassistant</code> → <code>http://&lt;servidor&gt;:8123</code>.</li>
+            <li>No HA, adiciona a integração <b>SmartThings</b> (Definições → Dispositivos e serviços → Adicionar integração) e inicia sessão com a conta Samsung.</li>
+            <li>No teu perfil do HA → Segurança → cria um <b>token de acesso de longa duração</b>.</li>
+            <li>No <code>.env</code> deste servidor: <code>HA_URL=http://localhost:8123</code> e <code>HA_TOKEN=…</code>; reinicia o servidor.</li>
+            <li>Aqui em baixo, <b>liga</b> cada entidade a um dispositivo do 3D, ou <b>importa</b> entidades novas.</li>
+          </ol>
+          <p class="muted small">Documentação: <a href="https://www.home-assistant.io/integrations/smartthings/" target="_blank">integração SmartThings</a> · <a href="https://developers.home-assistant.io/docs/auth_api/#long-lived-access-token" target="_blank">tokens de longa duração</a></p>
+        </div>
+      </div>
+      <div class="toolbar">
+        <input id="ent-q" type="search" placeholder="Procurar entidades…">
+        <select id="ent-domain"><option value="">Todos os domínios</option></select>
+        <label class="chk"><input type="checkbox" id="ent-free"> só por ligar</label>
+        <button class="btn" id="ent-refresh">Atualizar</button>
+      </div>
+      <div class="card flush"><table class="tbl" id="ent-table"></table></div>
+    </section>
+
+    <!-- DEFINIÇÕES -->
+    <section id="v-settings" class="view" hidden>
+      <header><h1>Definições do tablet</h1><p>As mesmas do ⚙️ do tablet; aplicam-se em todos os ecrãs.</p></header>
+      <div class="card" id="set-list"></div>
+    </section>
+
+    <!-- REGISTO -->
+    <section id="v-log" class="view" hidden>
+      <header><h1>Registo</h1><p>Comandos, ligação ao HA e alterações feitas aqui (últimos 100).</p></header>
+      <div class="card flush"><table class="tbl" id="log-table"></table></div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+  <script type="module" src="js/admin.js"></script>
+</body>
+</html>

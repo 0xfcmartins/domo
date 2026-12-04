@@ -2,6 +2,7 @@
 FROM node:22-alpine
 WORKDIR /app
 COPY package.json server.js ./
+COPY lib ./lib
 COPY public ./public
 # config/ do utilizador node: o servidor grava aqui config/settings.json
 COPY --chown=node:node config ./config

@@ -10,13 +10,19 @@ Sem dependências externas em runtime: three.js r172 e a fonte Outfit estão em 
 node server.js          # Node >= 18, sem npm install
 # tablet:   http://<IP-do-Pi>:3000/
 # operador: http://<IP-do-Pi>:3000/operador
+# admin:    http://<IP-do-Pi>:3000/admin
 ```
+
+Com `.env` na raiz (ver `.env.example`), o servidor lê-o ao arrancar: `HA_URL`, `HA_TOKEN`, `ADMIN_PIN`.
 
 A mesma página serve duas versões:
 
 - **`/` (tablet de parede):** controlo rápido. Acesso rápido (porta, portão, carro, água quente),
   dispositivos do piso, clima e cenas; a energia aparece só como resumo de leitura no topo.
 - **`/operador` (PC):** energia completa, animais, dispositivos planeados e definições.
+- **`/admin` (PC, sem 3D):** painel de controlo da casa: visão geral, todos os dispositivos (controlo,
+  planeado, acesso rápido), **ligação ao Home Assistant** (ligar entidades a dispositivos do 3D ou
+  importar entidades novas), energia e animais (simulados), definições do tablet e registo de eventos.
 
 As definições do tablet mudam-se no operador e chegam ao tablet pelo SSE. No tablet não há botão:
 abrem com um toque longo de 2 s no relógio.
@@ -36,6 +42,25 @@ docker compose up -d
    account.smartthings.com/tokens, que serve só para instalar a app OAuth na tua conta).
 3. No HA: perfil → Segurança → **Token de acesso de longa duração** → copiar para `HA_TOKEN` no `.env`.
 4. `docker compose up -d domo` e abrir o tablet em `http://<IP-do-servidor>:3000`.
+5. Em `http://<IP-do-servidor>:3000/admin` → **Home Assistant**: confirmar "ligado", depois em
+   **Dispositivos** escolher a entidade de cada dispositivo (ex.: `cover.portao` → Portão da Garagem),
+   ou **Importar** entidades novas (ficam no tablet, sem posição no 3D).
+
+Documentação oficial: [integração SmartThings](https://www.home-assistant.io/integrations/smartthings/) ·
+[tokens de longa duração](https://developers.home-assistant.io/docs/auth_api/#long-lived-access-token).
+
+### Como funciona a ponte HA (`lib/ha.js`)
+
+- WebSocket `/api/websocket`: estados iniciais + `state_changed` em tempo real (religa com espera
+  crescente até 60 s); sem WebSocket no Node, lê `/api/states` a cada 5 s.
+- Comandos por REST `/api/services/<domínio>/<serviço>`: `cover` → abrir/fechar, `lock` → trancar/destrancar,
+  `vacuum` → aspirar/base, `light`/`switch`/`climate`/`water_heater`… → ligar/desligar. Se o HA falhar,
+  o pedido do tablet recebe 502 e o cartão volta atrás.
+- `unavailable`/`unknown` no HA → dispositivo offline. Potência e temperatura podem vir de outras
+  entidades (`powerEntity`, `tempEntity`).
+- As ligações e importações ficam em `config/local.json` (fora do git). O token nunca sai do servidor
+  (o SSE só leva o estado da ligação).
+- `ADMIN_PIN` no `.env` obriga a PIN para alterações no `/admin` (leitura livre na LAN).
 
 A pasta `./config` é montada em `/app/config` e tem de poder ser escrita pelo uid 1000: o servidor
 grava lá `settings.json`. Sem permissão de escrita, as definições do tablet não ficam guardadas.
@@ -87,11 +112,17 @@ do acesso rápido dizem "pedido enviado" e não confirmam que a porta trancou ou
 | `?ambient=1` · `?idle=20` | pré-visualiza / encurta a espera do modo ambiente |
 | `?wxdemo=1` | meteorologia de demonstração |
 | `?view=top` | planta vista de cima |
+| `?wx=chuva\|trovoada\|neve\|nevoeiro\|nublado\|sol` | força o tempo no 3D (também em ⚙️ › Simulação do tempo) |
+| `?demo=1` | liga/desliga todos os dispositivos a cada 8 s, só nesse ecrã (testar animações) |
+| `?debug=1` | mostra os erros de JavaScript no ecrã (tablet) |
 
 ## Estrutura
 
 ```text
-server.js              servidor HTTP + API REST + SSE + /api/weather (IPMA)
+server.js              servidor HTTP + API REST + SSE + /api/weather (IPMA) + /api/admin
+lib/ha.js              ponte Home Assistant (WebSocket + REST, sem dependências)
+config/local.json      ligações HA, dispositivos importados e ajustes do /admin (fora do git)
+public/admin.html      /admin (+ css/admin.css, js/admin.js)
 config/devices.json    dispositivos (SmartThings reais + planeados)
 config/settings.json   definições do tablet (criado pelo servidor; fora do git)
 public/index.html      interface
@@ -112,10 +143,15 @@ public/vendor/         three.js r172 + fonte Outfit (offline)
 | `POST /api/climate` | clima (modo e temperatura) |
 | `POST /api/settings` | grava as definições do tablet (só chaves conhecidas) em `config/settings.json` |
 | `GET /api/weather` | meteorologia IPMA (cache de 30 min) |
+| `GET /api/admin/status` · `config` · `entities[?refresh=1]` · `log` | estado do servidor e do HA, entidades HA, registo |
+| `POST /api/admin/map` | `{ key, entity\|null, powerEntity?, tempEntity? }` liga um dispositivo a uma entidade |
+| `POST /api/admin/import` · `remove` | `{ entity, key, name, room, floor, type }` / `{ key }` |
+| `POST /api/admin/device` | ajustes `{ key, name?, room?, planned?, quick?, hold?, offline? }` |
 
 A qualidade gráfica e a oclusão ambiente do PC ficam só no browser do PC; as do tablet
 (`tabletQuality`, `tabletAo`) são definições partilhadas e o tablet recarrega quando a qualidade muda.
 
 ## Próximos passos
 
-Ligação real ao SmartThings no `server.js` (OAuth, estado por polling, execução das cenas reais).
+- Ligar as entidades reais no `/admin` quando o HA estiver a correr (a ponte está testada contra um HA simulado).
+- Cenas do SmartThings via `scene.*` do HA; energia real (Fox-ESS / contador) e deteção de animais (Frigate).

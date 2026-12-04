@@ -333,8 +333,8 @@ function focusPoint(floor, target, offset) {
 async function syncBackend() {
   if (window.location.protocol === 'file:') return;
   try {
-    const res = await fetch('/api/state');
-    if (!res.ok) return;
+    const res = await fetch('/api/state', { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const remote = await res.json();
     state = remote;
     backendOnline = true;
@@ -349,8 +349,10 @@ async function syncBackend() {
       reapplyEnergySim();
       updateAll();
     };
-  } catch {
+  } catch (err) {
+    console.warn('[servidor] sem estado do servidor, nova tentativa em 5 s:', err?.message || err);
     backendOnline = false;
+    setTimeout(syncBackend, 5000);                // o tablet pode arrancar antes do servidor (falha de luz)
   }
 }
 

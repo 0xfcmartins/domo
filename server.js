@@ -2,12 +2,46 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
+// .env (se existir): não substitui variáveis já definidas (no Docker vêm do env_file)
+try {
+  fs.readFileSync(path.join(__dirname, '.env'), 'utf-8').split(/\r?\n/).forEach(line => {
+    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
+    if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2');
+  });
+} catch { /* sem .env */ }
+const { HomeAssistant, entityToDevice, deviceToService, suggestType } = require('./lib/ha');
+
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const CONFIG_PATH = path.join(__dirname, 'config', 'devices.json');
 
 // Carrega estado inicial a partir de config/devices.json
 let store = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf-8'));
+const BASE_KEYS = new Set(Object.keys(store.devices));
+
+// Alterações feitas no /admin: ligação dispositivo ↔ entidade HA, dispositivos importados do HA e
+// ajustes (planeado, acesso rápido, nome, divisão). Ficam em config/local.json (fora do git).
+const LOCAL_PATH = path.join(__dirname, 'config', 'local.json');
+let local = { map: {}, imported: {}, overrides: {} };
+try { local = { ...local, ...JSON.parse(fs.readFileSync(LOCAL_PATH, 'utf-8')) }; } catch { /* ainda não há */ }
+function saveLocal() { fs.writeFileSync(LOCAL_PATH, JSON.stringify(local, null, 2) + '\n'); }
+const KEY_RE = /^[a-z0-9_]{1,40}$/;
+const TYPES = ['light', 'switch', 'blind', 'curtain', 'lock', 'charger', 'heater', 'camera', 'vacuum', 'hub', 'solar', 'ac'];
+const FLOORS = ['1', '2', '3', 'roof'];
+const OVERRIDE_KEYS = { name: 'string', short: 'string', room: 'string', floor: 'string', planned: 'boolean', quick: 'boolean', hold: 'boolean', offline: 'boolean' };
+function applyLocal() {
+  Object.entries(local.imported).forEach(([k, d]) => { if (!store.devices[k]) store.devices[k] = { state: false, powerW: 0, ...d, driver: 'ha' }; });
+  Object.entries(local.overrides).forEach(([k, o]) => { if (store.devices[k]) Object.assign(store.devices[k], o); });
+  Object.entries(local.map).forEach(([k, m]) => { if (store.devices[k] && m?.entity) store.devices[k].entity = m.entity; });
+}
+applyLocal();
+
+// Registo curto de eventos (mostrado no /admin)
+const eventLog = [];
+function logEvent(kind, msg) {
+  eventLog.push({ t: new Date().toISOString(), kind, msg });
+  if (eventLog.length > 200) eventLog.shift();
+}
 
 // Definições do tablet, mudadas no operador (/operador) e aplicadas no tablet pelo SSE.
 // Ficam em config/settings.json (fora do git; no Docker, no volume ./config).
@@ -79,7 +113,12 @@ async function getWeather() {
   return data;
 }
 
+let broadcastTimer = null;
+function broadcastSoon() {                      // vários eventos do HA seguidos → um só envio
+  if (!broadcastTimer) broadcastTimer = setTimeout(() => { broadcastTimer = null; broadcastState(); }, 120);
+}
 function broadcastState() {
+  store.ha = ha.getStatus();                    // só o estado da ligação (o token nunca vai para aqui)
   const payload = `data: ${JSON.stringify(store)}\n\n`;
   for (const res of sseClients) {
     res.write(payload);
@@ -90,8 +129,50 @@ function broadcastState() {
  * Dispatcher local para hardware real na LAN (Raspberry Pi -> Shelly Gen4 / Samsung AC)
  * Descomenta os blocos fetch() quando definires os IPs estáticos em config/devices.json.
  */
+// Home Assistant: liga ao arrancar (se HA_URL/HA_TOKEN estiverem definidos) e mantém os estados
+const ha = new HomeAssistant({ url: process.env.HA_URL, token: process.env.HA_TOKEN });
+function devicesFor(entityId) {
+  return Object.entries(local.map).filter(([k, m]) => store.devices[k] && (m.entity === entityId || m.powerEntity === entityId || m.tempEntity === entityId));
+}
+function applyEntityState(id, st) {
+  devicesFor(id).forEach(([k, m]) => {
+    const dev = store.devices[k];
+    if (m.entity === id) {
+      const upd = entityToDevice(dev, st);
+      if (local.overrides[k]?.offline === true) upd.offline = true;
+      Object.assign(dev, upd);
+    } else if (st && m.powerEntity === id) {
+      const v = Number(st.state);
+      if (Number.isFinite(v)) dev.powerW = st.attributes?.unit_of_measurement === 'kW' ? v * 1000 : v;
+    } else if (st && m.tempEntity === id) {
+      const v = Number(st.state);
+      if (Number.isFinite(v)) dev.tempC = v;
+    }
+  });
+}
+// aplica já o estado atual das entidades ligadas a um dispositivo (ao ligar no /admin)
+function syncDevice(key) {
+  const m = local.map[key];
+  if (!m) return;
+  [m.entity, m.powerEntity, m.tempEntity].filter(Boolean).forEach(id => { const st = ha.states.get(id); if (st) applyEntityState(id, st); });
+}
+ha.on('state', (id, st) => { applyEntityState(id, st); broadcastSoon(); });
+ha.on('connected', () => { logEvent('ha', 'ligado ao Home Assistant'); broadcastSoon(); });
+ha.on('disconnected', () => { logEvent('ha', 'ligação ao Home Assistant perdida'); broadcastSoon(); });
+ha.start();
+
 async function dispatchHardwareCommand(id, dev) {
   console.log(`[HW Bridge] ${id} (${dev.driver}) -> state=${dev.state}`);
+  logEvent('cmd', `${id} → ${dev.state ? 'ligar/abrir' : 'desligar/fechar'}`);
+
+  // Dispositivo ligado a uma entidade do HA: o comando vai pelo HA e um erro volta para o tablet
+  const m = local.map[id];
+  if (m?.entity) {
+    const svc = deviceToService(m.entity, dev.state);
+    if (!svc) throw new Error(`a entidade ${m.entity} é só de leitura`);
+    await ha.callService(...svc);
+    return;
+  }
 
   try {
     if (dev.driver === 'shelly-switch' && dev.ip) {
@@ -172,11 +253,21 @@ const server = http.createServer(async (req, res) => {
       return res.end(JSON.stringify({ error: 'Dispositivo sem controlo (planeado, offline ou só leitura)' }));
     }
     const body = await readJsonBody(req);
+    const prev = { state: dev.state, powerW: dev.powerW };
     dev.state = typeof body.state === 'boolean' ? body.state : !dev.state;
-    if (dev.type === 'light') dev.powerW = dev.state ? (dev.powerW || 24) : 0;
-    if (dev.type === 'ac') dev.powerW = dev.state ? 580 : 0;
-
-    await dispatchHardwareCommand(id, dev);
+    if (!local.map[id]?.entity) {                 // sem HA: valores de demonstração
+      if (dev.type === 'light') dev.powerW = dev.state ? (dev.powerW || 24) : 0;
+      if (dev.type === 'ac') dev.powerW = dev.state ? 580 : 0;
+    }
+    try {
+      await dispatchHardwareCommand(id, dev);
+    } catch (err) {
+      Object.assign(dev, prev);
+      logEvent('erro', `${id}: ${err.message}`);
+      broadcastState();
+      res.writeHead(502, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'O comando não chegou ao dispositivo', detail: err.message }));
+    }
     broadcastState();
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ id, device: dev }));
@@ -196,12 +287,19 @@ const server = http.createServer(async (req, res) => {
     return res.end(JSON.stringify(store.climate));
   }
 
+  // ---------------------------------------------------------------- /admin
+  if (url.pathname.startsWith('/api/admin/')) return handleAdmin(req, res, url);
+  if (url.pathname === '/admin/') {
+    res.writeHead(301, { Location: `/admin${url.search}` });
+    return res.end();
+  }
+
   // Versão de operador (PC local): a mesma página, com energia, animais e definições
   if (url.pathname === '/operador/') {
     res.writeHead(301, { Location: `/operador${url.search}` });   // os recursos são relativos a /
     return res.end();
   }
-  const page = url.pathname === '/' || url.pathname === '/operador' ? '/index.html' : url.pathname;
+  const page = url.pathname === '/' || url.pathname === '/operador' ? '/index.html' : url.pathname === '/admin' ? '/admin.html' : url.pathname;
 
   // API: Definições do tablet (só as chaves conhecidas; as de desempenho ficam em cada dispositivo)
   if (req.method === 'POST' && url.pathname === '/api/settings') {
@@ -239,6 +337,117 @@ const server = http.createServer(async (req, res) => {
     fs.createReadStream(filePath).pipe(res);
   });
 });
+
+// ---------------------------------------------------------------------------
+// API do /admin. Leitura livre na LAN; alterações pedem o PIN se ADMIN_PIN estiver definido (.env)
+// ---------------------------------------------------------------------------
+const startedAt = Date.now();
+function json(res, code, obj) {
+  res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(obj));
+}
+async function handleAdmin(req, res, url) {
+  const route = url.pathname.replace('/api/admin/', '');
+  if (req.method === 'GET') {
+    if (route === 'status') {
+      return json(res, 200, {
+        ha: ha.getStatus(),
+        pinRequired: !!process.env.ADMIN_PIN,
+        uptimeS: Math.round((Date.now() - startedAt) / 1000),
+        node: process.version,
+        clients: sseClients.size,
+        devices: Object.keys(store.devices).length,
+        mapped: Object.keys(local.map).length,
+        imported: Object.keys(local.imported).length
+      });
+    }
+    if (route === 'config') return json(res, 200, { local, baseKeys: [...BASE_KEYS], types: TYPES, floors: FLOORS });
+    if (route === 'entities') {
+      if (url.searchParams.get('refresh') === '1' && ha.configured) {
+        try { await ha.refresh(); } catch (err) { return json(res, 502, { error: err.message }); }
+      }
+      const used = new Map(Object.entries(local.map).map(([k, m]) => [m.entity, k]));
+      return json(res, 200, { entities: ha.entities().map(e => ({ ...e, suggestedType: suggestType(e), usedBy: used.get(e.entity_id) || null })) });
+    }
+    if (route === 'log') return json(res, 200, { log: eventLog.slice(-100).reverse() });
+    return json(res, 404, { error: 'rota desconhecida' });
+  }
+  if (req.method !== 'POST') return json(res, 405, { error: 'método não suportado' });
+  if (process.env.ADMIN_PIN && req.headers['x-admin-pin'] !== process.env.ADMIN_PIN) return json(res, 401, { error: 'PIN errado' });
+  const body = await readJsonBody(req);
+  const key = String(body.key || '');
+  const ok = () => { try { saveLocal(); } catch (err) { return json(res, 500, { error: `não foi possível guardar: ${err.message}` }); } broadcastState(); return json(res, 200, { ok: true, local }); };
+
+  if (route === 'map') {                         // { key, entity|null, powerEntity?, tempEntity? }
+    if (!store.devices[key]) return json(res, 404, { error: 'dispositivo desconhecido' });
+    if (!body.entity) {
+      delete local.map[key];
+      delete store.devices[key].entity;
+      logEvent('admin', `${key}: desligado do HA`);
+      return ok();
+    }
+    const ent = String(body.entity);
+    if (!/^[a-z_]+\.[a-z0-9_]+$/.test(ent)) return json(res, 400, { error: 'entity_id inválido' });
+    const m = { entity: ent };
+    ['powerEntity', 'tempEntity'].forEach(f => { if (body[f] && /^[a-z_]+\.[a-z0-9_]+$/.test(body[f])) m[f] = String(body[f]); });
+    local.map[key] = m;
+    store.devices[key].entity = ent;
+    syncDevice(key);
+    logEvent('admin', `${key} ↔ ${ent}`);
+    return ok();
+  }
+  if (route === 'import') {                      // { entity, key, name, room, floor, type }
+    const ent = String(body.entity || '');
+    if (!/^[a-z_]+\.[a-z0-9_]+$/.test(ent)) return json(res, 400, { error: 'entity_id inválido' });
+    const k = key || ent.split('.')[1].slice(0, 40);
+    if (!KEY_RE.test(k)) return json(res, 400, { error: 'chave inválida (a-z, 0-9, _)' });
+    if (store.devices[k]) return json(res, 409, { error: 'já existe um dispositivo com essa chave' });
+    if (!TYPES.includes(body.type)) return json(res, 400, { error: 'tipo inválido' });
+    if (!FLOORS.includes(String(body.floor))) return json(res, 400, { error: 'piso inválido' });
+    const d = { name: String(body.name || ent).slice(0, 60), room: String(body.room || '').slice(0, 40), floor: String(body.floor), type: body.type };
+    local.imported[k] = d;
+    local.map[k] = { entity: ent };
+    store.devices[k] = { state: false, powerW: 0, ...d, driver: 'ha', entity: ent };
+    syncDevice(k);
+    logEvent('admin', `importado ${ent} como ${k}`);
+    return ok();
+  }
+  if (route === 'remove') {                      // só dispositivos importados
+    if (!local.imported[key]) return json(res, 400, { error: 'só se removem dispositivos importados do HA' });
+    delete local.imported[key];
+    delete local.map[key];
+    delete local.overrides[key];
+    delete store.devices[key];
+    logEvent('admin', `removido ${key}`);
+    return ok();
+  }
+  if (route === 'device') {                      // ajustes: { key, name?, room?, planned?, quick?, … }
+    const dev = store.devices[key];
+    if (!dev) return json(res, 404, { error: 'dispositivo desconhecido' });
+    const o = local.overrides[key] || {};
+    Object.entries(OVERRIDE_KEYS).forEach(([f, t]) => {
+      if (!(f in body)) return;
+      if (body[f] === null) { delete o[f]; return; }
+      if (typeof body[f] !== t) return;
+      if (f === 'floor' && !FLOORS.includes(body[f])) return;
+      o[f] = t === 'string' ? body[f].slice(0, 60) : body[f];
+      dev[f] = o[f];
+    });
+    local.overrides[key] = o;
+    logEvent('admin', `${key}: ${JSON.stringify(body)}`);
+    return ok();
+  }
+  if (route === 'ha-reconnect') {
+    if (!ha.configured) return json(res, 400, { error: 'define HA_URL e HA_TOKEN no .env e reinicia o servidor' });
+    try { const n = await ha.refresh(); return json(res, 200, { ok: true, entities: n }); } catch (err) { return json(res, 502, { error: err.message }); }
+  }
+  return json(res, 404, { error: 'rota desconhecida' });
+}
+
+// Ligações keep-alive: o Node fecha-as após 5 s parado e o browser pode reutilizar uma que está a
+// fechar ("Failed to fetch" no arranque lento do tablet). Mais tempo que o browser evita a corrida.
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Domus 3D Dashboard ativo em http://0.0.0.0:${PORT}`);
