@@ -1,0 +1,4 @@
+# Fora da imagem: definições locais (o servidor cria-as no volume ./config) e segredos
+config/settings.json
+.env
+.git

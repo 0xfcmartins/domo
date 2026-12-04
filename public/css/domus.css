@@ -299,6 +299,9 @@ body.low-power .glass {
   padding: 0 16px;
   gap: 8px;
   font-variant-numeric: tabular-nums;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .clock #clock-time { font-size: 1.05rem; font-weight: 500; }
@@ -1439,7 +1442,7 @@ html.tablet #energy-view,
 html.tablet #pets-view,
 html.tablet #pets-open,
 html.tablet #settings-open,
-html.tablet #settings-panel,
+html.tablet:not(.settings-unlocked) #settings-panel,   /* no tablet: toque longo de 2 s no relógio */
 html.tablet .zone-card.planned,
 html.tablet body.no-ac #climate-modes { display: none !important; }
 html.op .quick-card { display: none !important; }   /* no PC está tudo no painel do piso */

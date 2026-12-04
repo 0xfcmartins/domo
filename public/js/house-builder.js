@@ -229,20 +229,75 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
     }
   }
 
-  // Escada reta (16 espelhos) para o piso de cima, com corrimão em vidro
-  function addStraightStair(group) {
+  // Escada reta (16 espelhos) para o piso de cima, fechada entre a empena e a parede da escada
+  // (fotos da obra): cobertores e espelhos em nogueira, rodapé branco recortado em degraus dos dois
+  // lados e, na empena (à esquerda de quem sobe), corrimão branco embutido com fita LED por baixo
+  // que ilumina a parede. `ext`: a luz na parede vai para as paredes inteiras (ext.full); o corrimão
+  // fica sempre, também na vista de piso (ver a nota junto ao corrimão).
+  const matStairGlow = new THREE.MeshBasicMaterial({
+    color: 0xffe7bf, transparent: true, depthWrite: false, opacity: 0.55,
+    side: THREE.DoubleSide,                        // vê-se de fora, através da empena fantasma da vista Casa
+    map: (() => {
+      const c = document.createElement('canvas');
+      c.width = 4; c.height = 64;
+      const g = c.getContext('2d');
+      const gr = g.createLinearGradient(0, 0, 0, 64);
+      gr.addColorStop(0, 'rgba(255,255,255,1)');
+      gr.addColorStop(0.35, 'rgba(255,255,255,0.35)');
+      gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 4, 64);
+      return new THREE.CanvasTexture(c);
+    })()
+  });
+  matStairGlow.userData.ro = -1.9;                 // desenhada depois da empena fantasma (RO_GLOW em app.js)
+  const matLedStrip = new THREE.MeshStandardMaterial({ color: 0xfff4e0, emissive: 0xffe2b0, emissiveIntensity: 1.1, roughness: 0.6 });
+  function addStraightStair(group, ext) {
     const w = STAIR.x1 - STAIR.x0;
     const x = (STAIR.x0 + STAIR.x1) / 2;
+    const SK_H = 0.07;                                // altura do rodapé acima do degrau
+    const SK_T = 0.012;                               // saliência do rodapé
+    const skirtX = [STAIR.x0 + SK_T / 2, STAIR.x1 - 0.06 - SK_T / 2];   // empena | parede da escada
     for (let i = 0; i < 15; i++) {
       const top = (i + 1) * RISE;
       const z = STAIR.zBottom - i * TREAD - TREAD / 2;
+      const zr = z + TREAD / 2;                       // face do espelho
       addBox(group, w - 0.04, 0.05, TREAD + 0.02, x, top - 0.025, z, matOakFloor);
-      addBox(group, w - 0.06, RISE, 0.03, x, top - RISE / 2, z + TREAD / 2, matWall);
+      addBox(group, w - 0.06, RISE - 0.05, 0.03, x, top - 0.05 - (RISE - 0.05) / 2, zr - 0.005, matOakFloor);
+      skirtX.forEach(sx => {
+        addBox(group, SK_T, SK_H, TREAD, sx, top + SK_H / 2, z, matWall);                    // ao longo do cobertor
+        addBox(group, SK_T, RISE + SK_H, SK_H, sx, top - RISE + (RISE + SK_H) / 2, zr + SK_H / 2, matWall);   // ao longo do espelho
+      });
     }
-    // Pernas/longarina lateral branca do lado da empena
-    const run = STAIR.zBottom - STAIR.zTop;
-    const stringer = addBox(group, 0.06, 0.30, Math.hypot(run, FH) , STAIR.x0 + 0.05, FH / 2 - 0.05, (STAIR.zBottom + STAIR.zTop) / 2, matWall);
-    stringer.rotation.x = Math.atan2(FH, run);
+
+    // Corrimão: segue a linha dos focinhos a 0,90 m, do 1.º ao último degrau. Fica sempre (na vista
+    // de piso lê-se como o corrimão da escada); a luz na parede só com as paredes inteiras (ext.full),
+    // porque acima do corte de 1,15 m não há parede para iluminar
+    const slope = Math.atan2(RISE, TREAD);
+    const railX = STAIR.x0 + 0.035;
+    const railY = z => 0.90 + RISE + (STAIR.zBottom - z) / TREAD * RISE;   // a meio da secção
+    const z0 = STAIR.zBottom - 0.15;
+    const z1 = STAIR.zTop + 0.25;
+    const len = (z0 - z1) / Math.cos(slope);
+    const zm = (z0 + z1) / 2;
+    const rail = addBox(group, 0.07, 0.10, len, railX, railY(zm), zm, matWall);
+    rail.rotation.x = slope;
+    const led = addBox(group, 0.03, 0.008, len, railX, railY(zm) - 0.054, zm, matLedStrip);
+    led.rotation.x = slope;
+    led.castShadow = false;
+    if (!ext) return;
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), matStairGlow);
+    const pos = glow.geometry.attributes.position;
+    const gx = STAIR.x0 + 0.004;
+    const gTop = z => railY(z) - 0.06;
+    // cantos: cima-esq., cima-dir., baixo-esq., baixo-dir. (virado para dentro, +x)
+    [[z0, gTop(z0)], [z1, gTop(z1)], [z0, gTop(z0) - 0.5], [z1, gTop(z1) - 0.5]].forEach(([zz, yy], k) => pos.setXYZ(k, gx, yy, zz));
+    pos.needsUpdate = true;
+    glow.geometry.computeVertexNormals();
+    glow.geometry.computeBoundingSphere();
+    glow.castShadow = false;
+    glow.receiveShadow = false;
+    ext.full.add(glow);
   }
 
   // Laje saliente branca (faixa horizontal característica da fachada)
@@ -448,7 +503,7 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   addBox(p1, 0.70, 2.40, 1.74, -0.52, 1.20, 5.78, matWoodPanel);
   addBox(p1, 0.64, 2.40, 1.15, -0.49, 1.20, 4.27, matWoodPanel);
 
-  addStraightStair(p1);
+  addStraightStair(p1, ext1);
 
   // WC (2,10 × 1,00): base de duche, sanita, lavatório suspenso
   addBox(p1, 2.16, 0.02, 1.10, 1.97, 0.13, -0.36, matCeramic);
@@ -513,7 +568,7 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   addBalconyRailing(p2, W, 0, 7.60);
   addBalconyRailing(p2, W, 0, -7.60);
 
-  addStraightStair(p2);
+  addStraightStair(p2, ext2);
   // Parede da escada revestida a nogueira, alta (peça de destaque da sala, como na referência)
   partition(p2, 'x', STAIR.x1, -0.35, 3.55, [], 2.60, matWoodPanel);
 

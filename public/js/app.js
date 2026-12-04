@@ -158,7 +158,7 @@ const VIEWS = {
 };
 let fly = null;
 let controlsActive = false;
-controls.addEventListener('start', () => { fly = null; controlsActive = true; });
+controls.addEventListener('start', () => { fly = null; controlsActive = true; viewTakenOver = true; });   // arrastar a meio da abertura: fica o ângulo escolhido
 controls.addEventListener('end', () => { controlsActive = false; });
 
 // Render a pedido: o tablet só desenha quando algo muda (poupa bateria/CPU e evita aquecer)
@@ -236,6 +236,7 @@ const EASE = {
   move: bezier(0.62, 0, 0.18, 1),     // deslocações: arranque firme, aterragem longa e suave
   land: bezier(0.22, 1, 0.36, 1),     // pisos que pousam: desaceleram até assentar
   lift: bezier(0.4, 0, 0.6, 1),       // pisos que levantam
+  slide: bezier(0.3, 0.05, 0.2, 1),   // abertura: pisos que chegam de lado (o percurso lê-se, trava no fim)
   fade: bezier(0.4, 0, 0.2, 1)        // opacidade
 };
 
@@ -307,13 +308,15 @@ function focusDevice(key) {
   const obj = sceneObjects[key];
   if (!dev || !obj) return;
   const devFloor = ['1', '2', '3'].includes(dev.floor) ? dev.floor : 'all';
+  viewTakenOver = true;                           // a abertura já não muda a vista no fim
   const D = goToFloor(devFloor);
   scene.updateMatrixWorld(true);
   const p = new THREE.Vector3();
   obj.mesh.getWorldPosition(p);
+  // posição final: o piso (ou a cobertura) pode estar a animar, a abertura também o desvia e roda
   const fg = floorGroups[Number(dev.floor)];
-  if (fg && devFloor !== 'all') p.y += floorFinalY(Number(dev.floor)) - fg.position.y;   // posição final (o piso pode estar a animar)
-  if (dev.floor === 'roof') p.y -= roofSlab.position.y;                                   // na vista Casa a cobertura assenta em 0
+  if (fg && devFloor !== 'all') { fg.worldToLocal(p); p.y += floorFinalY(Number(dev.floor)); }
+  if (dev.floor === 'roof') roofSlab.worldToLocal(p);                                      // na vista Casa a cobertura assenta em 0
   if (dev.type === 'blind') p.y = Math.max(p.y, 0.9);
   const off = new THREE.Vector3(p.x < -2 ? 4.2 : -4.2, 4.8, p.z < -4 ? -5.4 : 5.4);
   if (dev.type === 'blind') off.set(-3.2, 3.6, p.z < 0 ? -6.0 : 6.0);   // estores/portão: vistos de fora
@@ -496,13 +499,64 @@ renderer.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.4)];
 // Estado animável: as transições interpolam estes valores a partir de onde estiverem
 const fl = {};                                    // por piso: folga, opacidade, paredes, escondido
 [1, 2, 3].forEach(p => {
-  fl[p] = { gap: 0, alpha: 1, full: 1, cut: 0, hold: false };
+  fl[p] = { gap: 0, alpha: 1, full: 1, cut: 0, hold: false, dx: 0, dz: 0, ry: 0 };   // dx/dz/ry: só a abertura
   exteriors[p].full.userData.fadeUnit = true;
   exteriors[p].cut.userData.fadeUnit = true;
 });
-const roofSt = { gap: 0, alpha: 1 };
+const roofSt = { gap: 0, alpha: 1, ry: 0 };
 let floorAnim = null;
+let introWait = null;                             // a abertura à espera dos shaders (um toque cancela-a)
+let viewTakenOver = false;                        // o utilizador já escolheu para onde olhar (focou ou arrastou)
 const roleOf = (p, mode) => (mode === 'all' || String(p) === mode ? 'shown' : p > Number(mode) ? 'above' : 'below');
+
+// ---- "Clack" da abertura: quando um piso trava, a junta acende a lima e a câmara dá um tremor curto ----
+// Juntas: um caixilho fino à volta da planta, à altura de cada encaixe (chão do piso 1, 2, 3 e
+// cobertura). O material é o mesmo tipo das sombras dos animais (básico, mapa, transparente,
+// sem escrita de profundidade), para não compilar um shader novo a meio da abertura.
+const SEAM_W = 6.8;
+const SEAM_L = 16.1;
+const SEAM_T = 0.09;                              // espessura do traço
+const seamMat = new THREE.MeshBasicMaterial({
+  color: 0xa8dc78, transparent: true, depthWrite: false, opacity: 0,
+  map: (() => { const t = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); t.needsUpdate = true; return t; })()
+});
+const seams = [0, 1, 2, 3].map(i => {
+  const ring = new THREE.Group();
+  const mat = seamMat.clone();
+  const bar = (w, d, x, z) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, SEAM_T, d), mat);
+    m.position.set(x, 0, z);
+    m.renderOrder = -1.85;                        // depois dos sólidos e dos vidros (RO_GLOW = -1.9)
+    m.raycast = () => {};
+    ring.add(m);
+  };
+  bar(SEAM_W, SEAM_T, 0, SEAM_L / 2);
+  bar(SEAM_W, SEAM_T, 0, -SEAM_L / 2);
+  bar(SEAM_T, SEAM_L, SEAM_W / 2, 0);
+  bar(SEAM_T, SEAM_L, -SEAM_W / 2, 0);
+  ring.position.y = i * FH + SEAM_T / 2 + 0.01;
+  ring.visible = false;
+  ring.userData.st = { a: 0 };
+  ring.userData.mat = mat;
+  scene.add(ring);
+  return ring;
+});
+const shakes = [];                                // tremores em curso: [{ v }] somados no frame
+function applySeams() {
+  seams.forEach(r => {
+    const a = r.userData.st.a;
+    r.visible = a > 0.004;
+    r.userData.mat.opacity = a;
+  });
+}
+function clearClack() {
+  seams.forEach(r => { r.userData.st.a = 0; });
+  shakes.length = 0;
+  applySeams();
+}
+const shakeY = () => shakes.reduce((s, o) => s + o.v, 0);
+// curvas que começam e acabam em 0 (o valor final da faixa é `end`, não `to`)
+const PULSE = { flash: k => (k < 0.12 ? k / 0.12 : Math.pow(1 - (k - 0.12) / 0.88, 1.6)), jolt: k => Math.sin(k * Math.PI * 3) * (1 - k) * (1 - k) };
 
 // ---- Desvanecer pisos inteiros sem fantasmas nem compilações a meio ----
 // Os materiais sólidos dos pisos vivem na fila transparente com opacidade 1 (igual a opaco), por
@@ -535,7 +589,7 @@ function prepareSolids(root) {
     if (o.isSprite) { o.renderOrder = o.userData.ro0 = RO_GLOW; return; }
     if (!o.isMesh) return;
     makeSolid(o.material);
-    o.renderOrder = o.userData.ro0 = o.material.userData.solid ? RO_SOLID : RO_TRANSP;
+    o.renderOrder = o.userData.ro0 = o.material.userData.ro ?? (o.material.userData.solid ? RO_SOLID : RO_TRANSP);   // ro: ordem pedida pelo material
   });
 }
 // o recorte (alphaTest/alphaMap) não passa para a pré-passagem: esses ficam sem ela
@@ -609,7 +663,8 @@ function layoutFloors() {
     const g = floorGroups[p];
     const ex = exteriors[p];
     const y = (p - 1) * FH + f.gap;
-    g.position.y = y;
+    g.position.set(f.dx, y, f.dz);
+    g.rotation.y = f.ry;
     g.visible = !f.hold && f.alpha > 0.004;
     ex.full.visible = f.full > 0.004;
     ex.cut.visible = f.cut > 0.004;
@@ -619,6 +674,7 @@ function layoutFloors() {
   const ry = roofSt.gap;
   roofSlab.position.y = ry;
   roofGroup.position.y = ry;
+  roofSlab.rotation.y = roofGroup.rotation.y = roofSt.ry;
   roofSlab.visible = roofSt.alpha > 0.004;
   roofGroup.visible = (showRoof || !!floorAnim?.panels) && roofSlab.visible;
   if (roofSlab.visible) units.push([roofSlab, roofSt.alpha, ry + 3 * FH], [roofGroup, roofSt.alpha, ry + 3 * FH + 0.01]);
@@ -634,6 +690,7 @@ let lastMode = null;
 const modeIdx = m => (m === 'all' ? 4 : Number(m));
 function startFloorTransition(mode, instant, panels = false) {
   clockFreeze = null;
+  introWait = null;
   const prev = lastMode ?? mode;
   lastMode = mode;
   const toFromAll = mode === 'all' || prev === 'all';
@@ -643,6 +700,10 @@ function startFloorTransition(mode, instant, panels = false) {
   const tw = (obj, key, to, delay, dur, ease) => {
     if (obj[key] !== to) tracks.push({ obj, key, from: obj[key], to, delay, dur, ease: EASE[ease] });
   };
+
+  // um toque a meio da abertura: o que ainda vinha de lado ou rodado acaba de encaixar
+  [fl[1], fl[2], fl[3], roofSt].forEach(f => ['dx', 'dz', 'ry'].forEach(k => f[k] !== undefined && tw(f, k, 0, 0, D * 0.6, 'move')));
+  clearClack();
 
   const leaving = [];
   const entering = [];                            // [estado, opacidade final]
@@ -702,12 +763,15 @@ function startFloorTransition(mode, instant, panels = false) {
 const fl3idx = f => [1, 2, 3].find(p => fl[p] === f) ?? 4;
 function finishFloorAnim() {
   const fa = floorAnim;
-  fa.tracks.forEach(tr => { tr.obj[tr.key] = tr.to; });
+  fa.tracks.forEach(tr => { tr.obj[tr.key] = tr.end ?? tr.to; });
   [1, 2, 3].forEach(p => { if (roleOf(p, fa.mode) === 'above') fl[p].hold = true; });
   floorAnim = null;
+  shakes.length = 0;
   layoutFloors();
+  applySeams();
   document.body.classList.remove('floor-anim');
   invalidateShadows();
+  fa.onDone?.();
 }
 function stepFloorAnim() {
   const fa = floorAnim;
@@ -719,6 +783,7 @@ function stepFloorAnim() {
     tr.obj[tr.key] = tr.from + (tr.to - tr.from) * tr.ease(k);
   }
   layoutFloors();
+  applySeams();
   if (done && clockFreeze === null) finishFloorAnim();
   else invalidateShadows();
 }
@@ -729,9 +794,15 @@ window.__tr = {
   seek(k) { if (floorAnim) { clockFreeze = floorAnim.t0 + k * floorAnim.dur; requestRender(); } },
   play() { clockFreeze = null; requestRender(); },
   get dur() { return floorAnim?.dur ?? 0; },
+  get seams() { return seams.map(r => +r.userData.st.a.toFixed(2)); },   // brilho das juntas da abertura
+  get shake() { return +shakeY().toFixed(3); },                          // tremor da câmara (m)
   get programs() { return renderer.info.programs?.length ?? 0; }   // shaders compilados até agora
 };
 
+// a última vista escolhida neste aparelho (o tablet e o PC têm cada um a sua). Só conta a escolha
+// nos botões dos pisos: cenas, dispositivos focados, a cobertura e o modo ambiente mudam a vista
+// sem que o utilizador a tenha escolhido
+const VIEW_KEY = 'domo.view';
 function selectFloor(mode, { fly: doFly = true, instant = false } = {}) {
   activeFloor = mode;
   document.querySelectorAll('.floor-btn').forEach(b => b.classList.toggle('active', b.dataset.floor === mode));
@@ -762,7 +833,10 @@ function selectFloor(mode, { fly: doFly = true, instant = false } = {}) {
 }
 
 document.querySelectorAll('.floor-btn').forEach(btn => {
-  btn.addEventListener('click', () => selectFloor(btn.dataset.floor));
+  btn.addEventListener('click', () => {
+    selectFloor(btn.dataset.floor);
+    try { localStorage.setItem(VIEW_KEY, btn.dataset.floor); } catch { /* modo privado: fica a predefinida */ }
+  });
 });
 
 const ICONS = {
@@ -869,11 +943,14 @@ const QUICK_VERB = {
   lock: d => (d.state ? 'destrancar' : 'trancar'),
   blind: d => (d.state ? 'fechar' : 'abrir')
 };
+// "Pedido enviado", não "feito": o servidor aceita o comando mas ainda não tem driver para os
+// dispositivos SmartThings (server.js, dispatchHardwareCommand), por isso nada confirma que a
+// porta trancou. Quando houver driver com resposta, estes textos podem passar a confirmar.
 const QUICK_DONE = {
-  lock: d => [d.state ? 'Porta trancada' : 'Porta destrancada', d.state ? 'i-lock' : 'i-unlock'],
-  blind: d => [d.state ? 'Portão a abrir' : 'Portão a fechar', 'i-car'],
-  charger: d => [d.state ? 'Carregamento retomado' : 'Carregamento em pausa', 'i-plug'],
-  heater: d => [d.state ? 'Água quente ligada' : 'Água quente desligada', 'i-heat']
+  lock: d => [`Porta: pedido para ${d.state ? 'trancar' : 'destrancar'} enviado`, d.state ? 'i-lock' : 'i-unlock'],
+  blind: d => [`Portão: pedido para ${d.state ? 'abrir' : 'fechar'} enviado`, 'i-car'],
+  charger: d => [`Carro: pedido para ${d.state ? 'retomar' : 'pausar'} o carregamento enviado`, 'i-plug'],
+  heater: d => [`Água quente: pedido para ${d.state ? 'ligar' : 'desligar'} enviado`, 'i-heat']
 };
 function quickMeta(d) {
   if (d.offline) return 'Offline';
@@ -885,7 +962,7 @@ function quickMeta(d) {
     default: return deviceMeta(d);
   }
 }
-// O aviso só confirma depois de o servidor aceitar: na porta e no portão, um falso "trancada" é pior que nada
+// O aviso só sai depois de o servidor aceitar o pedido (e diz que foi enviado, ver QUICK_DONE)
 async function quickAction(key) {
   const res = await toggleDevice(key);
   const d = state.devices[key];
@@ -1180,7 +1257,10 @@ window.addEventListener('pointerup', (e) => {
   pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
   raycaster.setFromCamera(pointer, camera);
 
-  const visible = interactiveMeshes.filter(m => m.parent && m.parent.visible);
+  // só os dispositivos do piso escolhido: a base esbatida por baixo vê-se através do chão (o raio
+  // não testa lajes nem paredes) e um toque no piso de cima ligaria uma luz do de baixo
+  const onView = m => activeFloor === 'all' || [0, Number(activeFloor)].includes(floorOf(m));
+  const visible = interactiveMeshes.filter(m => m.parent && m.parent.visible && onView(m));
   const hits = raycaster.intersectObjects(visible);
   if (hits.length > 0 && hits[0].object.userData.key) {
     const key = hits[0].object.userData.key;
@@ -1260,8 +1340,12 @@ function animate() {
       renderer.shadowMap.needsUpdate = true;
       shadowsDirty = false;
     }
+    const sy = shakes.length ? shakeY() : 0;   // tremor do "clack": só no desenho, os controlos não o veem
+    camera.position.y += sy;
     if (composer && currentDPR === DPR_FULL && now - lastMotion > 180) composer.render();
     else renderer.render(scene, camera);
+    camera.position.y -= sy;
+    if (sy) camera.updateMatrixWorld();          // as etiquetas projetam-se com a câmara sem tremor
     updateLabelPositions();
     if (statsEl) updateStats();
     renderFrames--;
@@ -2194,7 +2278,7 @@ let lastRemoteSettings = {};
 function saveSettings(keys = SHARED_KEYS) {
   cacheSettings();
   const send = keys.filter(k => SHARED_KEYS.includes(k));
-  if (!backendOnline || !send.length) return;
+  if (!backendOnline || !send.length) return Promise.resolve();
   const body = Object.fromEntries(send.map(k => [k, settings[k]]));
   send.forEach(k => pendingSettings.set(k, { v: settings[k], t: performance.now() }));
   const fail = () => {
@@ -2208,7 +2292,7 @@ function saveSettings(keys = SHARED_KEYS) {
     }
     toast('Definições não guardadas no servidor', 'i-wifi', true);
   };
-  fetch('/api/settings', {
+  return fetch('/api/settings', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
@@ -2226,7 +2310,9 @@ function applyRemoteSettings(remote) {
   if (!changed.length) return;
   changed.forEach(k => { settings[k] = remote[k]; });
   cacheSettings();
-  if (!OPERATOR && changed.includes('tabletQuality')) { location.reload(); return; }   // só se aplica ao arrancar
+  // só se aplica ao arrancar; recarrega só se ficou guardada (sem localStorage voltaria ao valor
+  // antigo, o SSE traria o novo outra vez e o tablet recarregaria sem fim)
+  if (!OPERATOR && changed.includes('tabletQuality') && qualityPersisted()) { location.reload(); return; }
   applySettings(changed);
   if (!document.getElementById('settings-panel').hidden) renderSettings();
 }
@@ -2246,9 +2332,9 @@ const SETTINGS_UI = [
   { group: 'Desempenho do tablet' },
   { k: 'tabletAo', label: 'Oclusão ambiente (qualidade em repouso)' },
   { k: 'tabletQuality', label: 'Qualidade', options: [['auto', 'Auto'], ['low', 'Leve'], ['high', 'Alta']], note: 'o tablet recarrega' },
-  { group: 'Desempenho deste PC' },
-  { k: 'ao', label: 'Oclusão ambiente (qualidade em repouso)' },
-  { k: 'quality', label: 'Qualidade', options: [['auto', 'Auto'], ['low', 'Leve'], ['high', 'Alta']], note: 'aplica ao recarregar' }
+  { group: 'Desempenho deste PC', op: true },
+  { k: 'ao', label: 'Oclusão ambiente (qualidade em repouso)', op: true },
+  { k: 'quality', label: 'Qualidade', options: [['auto', 'Auto'], ['low', 'Leve'], ['high', 'Alta']], note: 'aplica ao recarregar', op: true }
 ];
 
 // changed: chaves mudadas (null = todas). A cobertura só se reconcilia quando é ela que muda; senão uma
@@ -2272,7 +2358,7 @@ function applySettings(changed = null) {
 
 function renderSettings() {
   const el = document.getElementById('settings-list');
-  el.innerHTML = SETTINGS_UI.map(it => {
+  el.innerHTML = SETTINGS_UI.filter(it => OPERATOR || !it.op).map(it => {
     if (it.group) return `<div class="set-group">${it.group}</div>`;
     if (it.options) {
       return `<div class="set-row"><span>${it.label}${it.note ? `<small>${it.note}</small>` : ''}</span>
@@ -2287,26 +2373,56 @@ function renderSettings() {
     b.onclick = () => {
       const v = b.dataset.v;
       settings[b.dataset.k] = isNaN(Number(v)) ? v : Number(v);
-      saveSettings([b.dataset.k]);
+      const saved = saveSettings([b.dataset.k]);
+      if (reloadForQuality([b.dataset.k], saved)) return;
       applySettings([b.dataset.k]);
       renderSettings();
     };
   });
   document.getElementById('settings-reset').onclick = () => {
+    const q = settings.tabletQuality;
     Object.assign(settings, SETTINGS_DEFAULT);
-    saveSettings();
+    const saved = saveSettings();
+    if (settings.tabletQuality !== q && reloadForQuality(['tabletQuality'], saved)) return;
     applySettings();
     renderSettings();
   };
+}
+// No tablet a qualidade só se aplica ao arrancar: recarrega depois de o servidor a ter (senão o
+// SSE traria o valor antigo e o tablet voltaria a recarregar para ele)
+function qualityPersisted() {
+  try { return JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}').tabletQuality === settings.tabletQuality; } catch { return false; }
+}
+let qualityReloadSeq = 0;
+function reloadForQuality(keys, saved) {
+  if (OPERATOR || !keys.includes('tabletQuality') || !qualityPersisted()) return false;
+  const seq = ++qualityReloadSeq;                 // dois toques seguidos: recarrega só depois do último
+  saved.finally(() => { if (seq === qualityReloadSeq) location.reload(); });
+  return true;
 }
 function toggleSettings(force) {
   const p = document.getElementById('settings-panel');
   const open = force ?? p.hidden;
   p.hidden = !open;
+  if (!OPERATOR) document.documentElement.classList.toggle('settings-unlocked', open);
   document.getElementById('settings-open').classList.toggle('active', open);
   if (open) renderSettings();
 }
 document.getElementById('settings-open').addEventListener('click', (e) => { e.stopPropagation(); toggleSettings(); });
+// Tablet: as definições não têm botão. Abrem com um toque longo de 2 s no relógio, sem anel nem
+// dica (é para quem sabe); fecham com um toque fora do painel, como no operador.
+const SETTINGS_HOLD_MS = 2000;
+if (!OPERATOR) {
+  const clock = document.querySelector('.clock');
+  let hold = null;
+  const cancel = () => { clearTimeout(hold); hold = null; };
+  clock.addEventListener('pointerdown', () => {
+    cancel();
+    hold = setTimeout(() => { hold = null; toggleSettings(true); }, SETTINGS_HOLD_MS);
+  });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => clock.addEventListener(ev, cancel));
+  clock.addEventListener('contextmenu', e => e.preventDefault());
+}
 window.addEventListener('pointerdown', (e) => {
   const p = document.getElementById('settings-panel');
   if (!p.hidden && !p.contains(e.target) && !e.target.closest('#settings-open')) toggleSettings(false);
@@ -2319,9 +2435,16 @@ applySettings();
 // Permite abrir diretamente um piso: ?floor=1|2|3|all  e  ?roof=1
 const params = qs;
 updateFraming();
-// a cobertura guardada nas definições só se vê com a casa completa
-const initialFloor = ['1', '2', '3', 'all'].includes(params.get('floor')) ? params.get('floor') : (settings.roof ? 'all' : '1');
-selectFloor(params.get('from') || initialFloor, { instant: true });
+// vista de arranque: ?floor= (depuração), senão a última usada neste aparelho; sem nenhuma, a
+// cobertura guardada nas definições pede a casa completa
+const isView = v => ['1', '2', '3', 'all'].includes(v);
+const savedView = (() => { try { return localStorage.getItem(VIEW_KEY); } catch { return null; } })();
+const initialFloor = isView(params.get('floor')) ? params.get('floor') : isView(savedView) ? savedView : (settings.roof ? 'all' : '1');
+// a abertura monta sempre a casa toda e só depois passa à vista de arranque (playIntro); com
+// "reduzir movimento" no sistema os pisos da vista de arranque só pousam, sem a volta pela casa
+const introOn = params.get('anim') !== '0' && !params.get('from') && params.get('ambient') !== '1';
+const calmIntro = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+selectFloor(params.get('from') || (introOn && !calmIntro ? 'all' : initialFloor), { instant: true });
 if (params.get('from') && params.get('to')) {
   selectFloor(params.get('to'));
   if (ANIM_FREEZE !== null) window.__tr.seek(ANIM_FREEZE);
@@ -2349,29 +2472,126 @@ if (params.get('stats')) setTimeout(() => {
 if (params.get('cam')) { const c = params.get('cam').split(',').map(Number); flyTo(c.slice(0, 3), c.slice(3, 6), true); }   // depuração: ?cam=x,y,z,tx,ty,tz
 if (params.get('view') === 'top') flyTo([0, 26, -0.01], [0, 0, 0], true);   // planta (validação), jardim em cima como na planta
 if (params.get('roof') === '1') window.toggleRoof();
-// Abertura: os pisos pousam em cascata, de baixo para cima (a cobertura por último),
-// e os painéis entram dos lados
-function playIntro() {
-  if (params.get('anim') === '0' || params.get('from') || params.get('ambient') === '1') return;
+// Abertura (só no arranque), "encaixe": cada piso chega de um lado diferente, desliza até ao
+// sítio, cai os últimos 30 cm com um pequeno ressalto e trava com um "clack" (a junta acende a
+// lima e a câmara dá um tremor curto); por fim a cobertura desce a rodar e trava também. Monta
+// sempre a casa toda e, no fim, passa à última vista usada neste aparelho (`target`).
+// Com "reduzir movimento" no sistema fica a cascata calma, já na vista de arranque.
+const INTRO = { T: 900, slide: 0.62, step: 260, lead: 120, far: 6, drop: 0.9, hop: 0.22, joltFloor: 0.08, joltRoof: 0.12 };
+// folga ao longo da abertura: aproxima-se até 30 cm, cai como um peso e dá um salto pequeno
+function introGapEase(slide, drop) {
+  const near = 1 - 0.3 / drop;                    // fração do caminho feita a deslizar
+  return k => {
+    if (k < slide) return near * EASE.slide(k / slide);
+    const u = (k - slide) / (1 - slide);
+    const fall = u < 0.55 ? (u / 0.55) ** 2 : 1 - INTRO.hop * Math.sin(Math.PI * (u - 0.55) / 0.45);
+    return near + (1 - near) * fall;
+  };
+}
+// Antes de a abertura arrancar, desenha uma vez cada passo por que ela passa (piso 1, 1+2,
+// 1+2+3 com cobertura e juntas) para compilar já os shaders: o número de luzes muda à medida que
+// os pisos aparecem e cada combinação nova pedia shaders a meio do movimento (~200 ms parado no
+// 1.º frame, ~50 ms quando o piso 2 entrava). É o método do warmShaders (renderer.compileAsync
+// compilava variantes que o desenho real não usa): o frame certo é reposto no mesmo ciclo, sem
+// clarão, e o relógio da abertura só arranca no frame seguinte.
+function precompileIntro(floors) {
+  const vis = [1, 2, 3].map(p => floorGroups[p].visible);
+  const roofVis = roofSlab.visible;
+  const probes = [THREE.FrontSide, THREE.BackSide, THREE.DoubleSide].map(side => new THREE.Mesh(new THREE.BoxGeometry(0.001, 0.001, 0.001), prepassMat(side)));
+  probes.forEach(pr => { pr.position.set(0, -5, 0); pr.frustumCulled = false; });
+  scene.add(...probes);
+  floors.forEach((_, i) => {
+    const last = i === floors.length - 1;
+    [1, 2, 3].forEach(p => { floorGroups[p].visible = floors.slice(0, i + 1).includes(p); });
+    roofSlab.visible = last && activeFloor === 'all';
+    seams.forEach(r => { r.visible = last; });
+    renderer.render(scene, camera);
+  });
+  scene.remove(...probes);
+  probes.forEach(pr => pr.geometry.dispose());
+  [1, 2, 3].forEach((p, i) => { floorGroups[p].visible = vis[i]; });
+  roofSlab.visible = roofVis;
+  applySeams();
+  renderer.render(scene, camera);
+}
+function playIntro(target) {
+  if (!introOn) return;
   document.body.classList.add('intro');
   requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove('intro')));
   if (floorAnim) return;                           // ?focus= / ?roof=1 já puseram a casa a mexer
-  // de baixo para cima: a base esbatida primeiro, o piso escolhido e a cobertura por último
-  const units = [1, 2, 3].filter(p => roleOf(p, activeFloor) !== 'above').map(p => [fl[p], fl[p].alpha]);
-  if (activeFloor === 'all') units.push([roofSt, 1]);
+  const floors = [1, 2, 3].filter(p => roleOf(p, activeFloor) !== 'above');
   const tracks = [];
-  units.forEach(([f, aTo], i) => {
-    f.gap = 2.6;
-    f.alpha = 0;
-    const delay = 160 + i * 150;
-    tracks.push({ obj: f, key: 'gap', from: 2.6, to: 0, delay, dur: 1000, ease: EASE.land });
-    tracks.push({ obj: f, key: 'alpha', from: 0, to: aTo, delay, dur: 520, ease: EASE.fade });
-  });
-  floorAnim = { tracks, t0: performance.now(), dur: 160 + (units.length - 1) * 150 + 1000, mode: activeFloor };
-  layoutFloors();
-  document.body.classList.add('floor-anim');
+  const push = (obj, key, from, to, delay, dur, ease, end) => tracks.push({ obj, key, from, to, delay, dur, ease, end });
+  if (calmIntro) {
+    const units = floors.map(p => [fl[p], fl[p].alpha]);
+    if (activeFloor === 'all') units.push([roofSt, 1]);
+    units.forEach(([f, aTo], i) => {
+      f.gap = 2.6;
+      f.alpha = 0;
+      push(f, 'gap', 2.6, 0, 160 + i * 150, 1000, EASE.land);
+      push(f, 'alpha', 0, aTo, 160 + i * 150, 520, EASE.fade);
+    });
+  } else {
+    // lados vistos da câmara: esquerda, direita e de trás (para longe de quem olha)
+    const fwd = new THREE.Vector3();
+    camera.getWorldDirection(fwd);
+    fwd.y = 0;
+    fwd.normalize();
+    const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+    const from = [right.clone().negate(), right, fwd];
+    const turn = [0, -0.28, 0.28];                 // o piso 1 leva o jardim: chega sem rodar
+    const { T, slide } = INTRO;
+    const clack = (seam, delay, amp) => {
+      push(seams[seam].userData.st, 'a', 0, 1, delay, 480, PULSE.flash, 0);
+      const sh = { v: 0 };
+      shakes.push(sh);
+      push(sh, 'v', 0, amp, delay, 260, PULSE.jolt, 0);
+    };
+    const impact = d => d + T * (slide + (1 - slide) * 0.55);
+    let d = INTRO.lead;
+    floors.forEach((p, i) => {
+      const f = fl[p];
+      const off = from[i].clone().multiplyScalar(INTRO.far);
+      const aTo = f.alpha;
+      Object.assign(f, { gap: INTRO.drop, alpha: 0, dx: off.x, dz: off.z, ry: turn[i] });
+      push(f, 'gap', INTRO.drop, 0, d, T, introGapEase(slide, INTRO.drop));
+      push(f, 'dx', off.x, 0, d, T * slide, EASE.slide);
+      push(f, 'dz', off.z, 0, d, T * slide, EASE.slide);
+      if (turn[i]) push(f, 'ry', turn[i], 0, d, T * slide, EASE.slide);
+      push(f, 'alpha', 0, aTo, d, 380, EASE.fade);
+      clack(p - 1, impact(d), INTRO.joltFloor);
+      d += INTRO.step;
+    });
+    if (activeFloor === 'all') {
+      const g0 = GAP_ROOF + 0.6;
+      Object.assign(roofSt, { gap: g0, alpha: 0, ry: Math.PI / 2 });
+      push(roofSt, 'gap', g0, 0, d, T, introGapEase(slide, g0));
+      push(roofSt, 'ry', Math.PI / 2, 0, d, T * slide, EASE.slide);
+      push(roofSt, 'alpha', 0, 1, d, 380, EASE.fade);
+      clack(3, impact(d), INTRO.joltRoof);
+    }
+  }
+  const dur = tracks.reduce((m, tr) => Math.max(m, tr.delay + tr.dur), 0);
+  layoutFloors();                                  // já no ponto de partida (escondidos) enquanto compila
+  applySeams();
+  const start = () => {
+    if (introWait !== start) return;               // entretanto houve um toque ou mudou a vista
+    introWait = null;
+    // montada a casa, passa à vista de arranque. Não muda se entretanto alguém escolheu: um toque num
+    // piso troca o floorAnim (isto já não corre), um dispositivo focado marca viewTakenOver; e
+    // ?roof=1 / ?cam= / ?view= pedem a vista que já está
+    const keep = params.get('roof') === '1' || params.get('cam') || params.get('view');
+    const onDone = target !== activeFloor && !keep ? () => { if (!viewTakenOver) selectFloor(target); } : null;
+    floorAnim = { tracks, t0: performance.now(), dur, mode: activeFloor, onDone };
+    document.body.classList.add('floor-anim');
+    if (ANIM_FREEZE !== null) window.__tr.seek(ANIM_FREEZE);   // ?animt=0.4 também congela a abertura
+    requestRender();
+  };
+  introWait = start;
+  precompileIntro(floors);
+  requestAnimationFrame(start);
 }
-playIntro();
+playIntro(initialFloor);
 
 // Aquece em segundo plano os shaders de cada combinação de pisos visíveis. O número de luzes
 // pontuais muda com os pisos à vista e cada combinação nova pedia shaders novos (direto ao ecrã
