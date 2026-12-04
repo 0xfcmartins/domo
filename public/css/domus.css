@@ -1726,3 +1726,8 @@ button.ctl-toggle { padding: 0; border: 0; cursor: pointer; flex-shrink: 0; }
 .label-links circle { fill: #fff; stroke: rgba(0, 0, 0, 0.35); stroke-width: 1; }
 /* sem marca de acesso rápido nos cartões dos dispositivos */
 .quick-pin, .dev-tile.pinned .quick-pin { display: none !important; }
+
+/* definições com muitas opções (simulação do tempo): opções numa linha própria, a quebrar */
+.set-row.set-wide { flex-direction: column; align-items: stretch; gap: 8px; }
+.set-row.set-wide .seg { flex-wrap: wrap; justify-content: flex-start; border-radius: 14px; }
+.set-row.set-wide .seg button { flex: 1 0 auto; }

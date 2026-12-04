@@ -1799,7 +1799,7 @@ function exitAmbient() {
   ambient = false;
   controls.autoRotate = false;
   ambientSway = null;
-  if (wxOverride) startWeatherFx(); else stopWeatherFx();
+  if (wxForced()) startWeatherFx(); else stopWeatherFx();
   document.body.classList.remove('ambient', 'ambient-night');
   updateFraming();
   flyTo(VIEWS[activeFloor].pos, VIEWS[activeFloor].target);
@@ -2424,14 +2424,14 @@ const SETTINGS_KEY = 'domo.settings';
 const SETTINGS_DEFAULT = {
   roof: false, labels: true, petLabels: true, petModels: true,
   cardEnergy: true, cardClimate: true, cardScenes: true, planned: true, weatherPill: true,
-  ao: true, quality: 'auto', idleMin: 2, tabletAo: true, tabletQuality: 'auto', quickKeys: null
+  ao: true, quality: 'auto', idleMin: 2, tabletAo: true, tabletQuality: 'auto', quickKeys: null, wxSim: 'auto'
 };
 var settings = (() => {   // var: pode ser consultado (como undefined) antes desta linha correr
   try { return { ...SETTINGS_DEFAULT, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; } catch { return { ...SETTINGS_DEFAULT }; }
 })();
 // As do tablet (mostrar/ocultar, modo ambiente, qualidade e AO do tablet) guardam-se no servidor e chegam
 // ao tablet pelo SSE. A qualidade e a AO do PC (quality, ao) ficam só no localStorage do PC.
-const SHARED_KEYS = ['roof', 'labels', 'petLabels', 'petModels', 'cardEnergy', 'cardClimate', 'cardScenes', 'planned', 'weatherPill', 'idleMin', 'tabletAo', 'tabletQuality', 'quickKeys'];
+const SHARED_KEYS = ['roof', 'labels', 'petLabels', 'petModels', 'cardEnergy', 'cardClimate', 'cardScenes', 'planned', 'weatherPill', 'idleMin', 'tabletAo', 'tabletQuality', 'quickKeys', 'wxSim'];
 function cacheSettings() {
   try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* modo privado: fica só nesta sessão */ }
 }
@@ -2494,6 +2494,9 @@ const SETTINGS_UI = [
   { k: 'cardScenes', label: 'Cenas' },
   { k: 'planned', label: 'Dispositivos planeados', note: 'só no operador' },
   { k: 'weatherPill', label: 'Meteorologia na barra de topo' },
+  { group: 'Simulação do tempo' },
+  { k: 'wxSim', label: 'Tempo no 3D', options: [['auto', 'IPMA'], ['sun', 'Sol'], ['cloud', 'Nublado'], ['rain', 'Chuva'], ['storm', 'Trovoada'], ['snow', 'Neve'], ['fog', 'Nevoeiro']], note: 'IPMA: só no modo ambiente, conforme a previsão; os outros mostram-se sempre' },
+  { group: 'Modo ambiente' },
   { k: 'idleMin', label: 'Modo ambiente após', options: [[0.25, '15 s'], [0.5, '30 s'], [2, '2 min'], [5, '5 min'], [0, 'Nunca']] },
   { group: 'Desempenho do tablet' },
   { k: 'tabletAo', label: 'Oclusão ambiente (qualidade em repouso)' },
@@ -2515,6 +2518,10 @@ function applySettings(changed = null) {
   b.classList.toggle('hide-wx', !settings.weatherPill);
   Object.values(petAnchors).forEach(a => a.children.forEach(c => { c.visible = settings.petModels; }));
   if ((!changed || changed.includes('roof')) && settings.roof !== showRoof) window.toggleRoof();
+  if ((!changed || changed.includes('wxSim')) && typeof startWeatherFx === 'function' && (changed || wxFx)) {
+    if (ambient || wxForced()) startWeatherFx(); else stopWeatherFx();
+    requestRender();
+  }
   if (gtaoPass) gtaoPass.enabled = OPERATOR ? settings.ao : settings.tabletAo;
   resetIdle();
   updateFraming();
@@ -2527,7 +2534,7 @@ function renderSettings() {
   el.innerHTML = SETTINGS_UI.filter(it => OPERATOR || !it.op).map(it => {
     if (it.group) return `<div class="set-group">${it.group}</div>`;
     if (it.options) {
-      return `<div class="set-row"><span>${it.label}${it.note ? `<small>${it.note}</small>` : ''}</span>
+      return `<div class="set-row${it.options.length > 4 ? ' set-wide' : ''}"><span>${it.label}${it.note ? `<small>${it.note}</small>` : ''}</span>
         <div class="seg mini">${it.options.map(([v, t]) => `<button data-k="${it.k}" data-v="${v}" class="${String(settings[it.k]) === String(v) ? 'active' : ''}">${t}</button>`).join('')}</div></div>`;
     }
     return `<button class="set-row set-toggle ${settings[it.k] ? 'on' : ''}" data-k="${it.k}"><span>${it.label}${it.note ? `<small>${it.note}</small>` : ''}</span><span class="toggle"></span></button>`;
@@ -2603,14 +2610,16 @@ applySettings();
 // Pré-visualizar: ?wx=chuva|trovoada|neve|nevoeiro|nublado|sol (mostra também fora do modo ambiente)
 // ---------------------------------------------------------------------------
 const WX_ALIAS = { chuva: 'rain', trovoada: 'storm', neve: 'snow', nevoeiro: 'fog', nublado: 'cloud', sol: 'sun', limpo: 'sun' };
-const wxOverride = WX_ALIAS[qs.get('wx')] || null;
+// simulação forçada: ?wx=… no endereço ou a escolha no configurador (⚙️ › Simulação do tempo)
+const wxOverrideQs = WX_ALIAS[qs.get('wx')] || null;
+const wxForced = () => wxOverrideQs || (settings?.wxSim && settings.wxSim !== 'auto' ? settings.wxSim : null);
 function currentWx() {
-  if (wxOverride) return wxOverride;
+  if (wxForced()) return wxForced();
   const t = weather?.days?.[0]?.type;
   return t != null ? wxKind(t) : 'sun';
 }
 const WX_BOX = { x0: -7, x1: 7, y0: -0.2, y1: 13, z0: -10, z1: 15 };
-let wxFx = null;          // { kind, rain?, snow?, saved }
+var wxFx = null;          // { kind, rain?, snow?, saved }
 function makeRain(n) {
   const pos = new Float32Array(n * 6);
   const speed = new Float32Array(n);
@@ -2716,7 +2725,7 @@ function updateWeatherFx(dt, now) {
   }
   return !!(fx.rain || fx.snow || fx.kind === 'storm');
 }
-if (wxOverride && qs.get('ambient') !== '1') startWeatherFx();   // pré-visualização fora do modo ambiente
+if (wxForced() && qs.get('ambient') !== '1') startWeatherFx();   // pré-visualização fora do modo ambiente
 
 // a luz do dia (de 5 em 5 min) repõe intensidades absolutas: volta a escurecer conforme o tempo
 const _baseTimeOfDay = applyTimeOfDay;

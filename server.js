@@ -18,10 +18,11 @@ const SETTINGS_DEFAULTS = {
   roof: false, labels: true, petLabels: true, petModels: true,
   cardEnergy: true, cardClimate: true, cardScenes: true, planned: true,
   weatherPill: true, idleMin: 2, tabletAo: true, tabletQuality: 'auto',
+  wxSim: 'auto',
   quickKeys: null          // null = usar "quick" do devices.json; lista = escolha feita no tablet (3 toques)
 };
 // idleMin em minutos: 0,25 = 15 s, 0,5 = 30 s (1/3/10 ficam aceites por compatibilidade)
-const SETTINGS_ALLOWED = { idleMin: [0, 0.25, 0.5, 1, 2, 3, 5, 10], tabletQuality: ['auto', 'low', 'high'] };
+const SETTINGS_ALLOWED = { idleMin: [0, 0.25, 0.5, 1, 2, 3, 5, 10], tabletQuality: ['auto', 'low', 'high'], wxSim: ['auto', 'sun', 'cloud', 'rain', 'storm', 'snow', 'fog'] };
 function cleanSettings(input) {
   const out = {};
   for (const [k, def] of Object.entries(SETTINGS_DEFAULTS)) {
