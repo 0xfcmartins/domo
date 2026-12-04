@@ -866,33 +866,124 @@ function deviceMeta(d) {
   }
 }
 // Os cartões são criados quando muda o piso ou o conjunto de dispositivos e depois só atualizados no
-// sítio: assim os interruptores animam e a entrada escalonada não se repete a cada atualização do servidor
+// sítio: assim os controlos animam e a entrada escalonada não se repete a cada atualização do servidor.
+// Cada tipo tem o seu controlo; tocar no resto do cartão mostra o dispositivo no 3D e
+// 3 toques rápidos põem-no/tiram-no do acesso rápido.
+const TOGGLE_TYPES = new Set(['light', 'switch', 'ac', 'heater']);
+const CTL_LABEL = {
+  blind: d => (d.state ? 'Fechar' : 'Abrir'),
+  lock: d => (d.state ? 'Destrancar' : 'Trancar'),
+  charger: d => (d.state ? 'Pausar' : 'Retomar'),
+  vacuum: d => (d.state ? 'Para a base' : 'Aspirar')
+};
+function setDevice(key, want) {
+  const d = state.devices[key];
+  if (!d || !!d.state === want) return;
+  quickAction(key);
+}
 function deviceTile(key, d) {
-  const tile = document.createElement('button');
+  const tile = document.createElement('div');
+  tile.setAttribute('role', 'button');
+  tile.tabIndex = 0;
   const ctl = canControl(d);
   tile.className = `dev-tile t-${d.type} ${d.offline ? 'offline' : ''} ${d.planned ? 'planned' : ''}`;
+  let top = '';
+  let bottom = '';
+  if (d.planned) top = '<span class="dev-badge">Planeado</span>';
+  else if (d.offline) top = '<span class="dev-badge warn">Offline</span>';
+  else if (TOGGLE_TYPES.has(d.type) && ctl) top = '<button class="toggle ctl-toggle" aria-label="Ligar/desligar"></button>';
+  else if (d.type === 'camera') bottom = '<button class="ctl-pill" data-act="view"><svg><use href="#i-cam"/></svg>Ver</button>';
+  else if (d.type === 'curtain' && ctl) bottom = '<div class="ctl-seg"><button data-act="open">Abrir</button><button data-act="close">Fechar</button></div>';
+  else if (CTL_LABEL[d.type] && ctl) {
+    bottom = `<button class="ctl-pill${d.hold ? ' hold' : ''}" data-act="main">${d.hold ? '<svg class="ctl-ring" viewBox="0 0 64 64"><circle cx="32" cy="32" r="29" pathLength="100"/></svg>' : ''}<span class="ctl-txt"></span></button>`;
+  } else if (READONLY.has(d.type)) top = '<span class="dev-badge ok">Sensor</span>';
   tile.innerHTML = `
     <div class="dev-top">
       <span class="dev-ic"><svg><use href="#${deviceIcon(key, d)}"/></svg></span>
-      ${ctl ? '<span class="toggle"></span>' : d.planned ? '<span class="dev-badge">Planeado</span>' : READONLY.has(d.type) && !d.offline ? '<span class="dev-badge ok">Sensor</span>' : ''}
+      ${top}
     </div>
     <div>
       <div class="dev-name">${d.name}</div>
       <div class="dev-meta"></div>
-    </div>`;
-  if (d.hold && ctl) bindHold(tile, () => quickAction(key), key, true);
-  else tile.onclick = () => {
-    if (ctl) toggleDevice(key);
-    focusDevice(key);
-  };
+    </div>
+    ${bottom ? `<div class="dev-ctl">${bottom}</div>` : ''}
+    <span class="quick-pin" title="No acesso rápido"><svg><use href="#i-pin"/></svg></span>`;
+
+  // controlos (param a propagação: não contam como toque no cartão)
+  const stop = el => el && ['pointerdown', 'pointerup', 'click'].forEach(ev => el.addEventListener(ev, e => e.stopPropagation()));
+  const tg = tile.querySelector('.ctl-toggle');
+  if (tg) { stop(tg); tg.addEventListener('click', () => toggleDevice(key)); }
+  const main = tile.querySelector('[data-act="main"]');
+  if (main) {
+    stop(main);
+    if (d.hold) bindHold(main, () => quickAction(key), key);
+    else main.addEventListener('click', () => quickAction(key));
+  }
+  tile.querySelectorAll('[data-act="open"],[data-act="close"]').forEach(btn => {
+    stop(btn);
+    btn.addEventListener('click', () => setDevice(key, btn.dataset.act === 'open'));
+  });
+  const view = tile.querySelector('[data-act="view"]');
+  if (view) { stop(view); view.addEventListener('click', () => focusDevice(key)); }
+
+  // o resto do cartão: mostra no 3D; 3 toques rápidos = acesso rápido
+  bindTaps(tile, () => focusDevice(key), () => toggleQuick(key));
   fillTile(tile, key, d);
   return tile;
 }
 function fillTile(tile, key, d) {
   tile.classList.toggle('active', !!d.state && !d.offline);
+  tile.classList.toggle('pinned', isQuick(key));
   tile.querySelector('.dev-meta').textContent = `${d.room && activeFloor === 'all' ? `${d.room} · ` : ''}${deviceMeta(d)}`;
+  const txt = tile.querySelector('.ctl-txt');
+  if (txt) txt.textContent = (d.hold ? 'Manter · ' : '') + CTL_LABEL[d.type](d);
+  const seg = tile.querySelectorAll('.ctl-seg button');
+  if (seg.length) {
+    seg[0].classList.toggle('on', !!d.state);
+    seg[1].classList.toggle('on', !d.state);
+  }
 }
-const tileSig = list => list.map(([k, d]) => `${k}:${d.planned ? 1 : 0}${d.offline ? 1 : 0}${d.hold ? 1 : 0}`).join(',');
+
+// Toques: 1 toque → ação (com pequeno atraso só se o cartão também aceitar 3 toques);
+// 3 toques em < 0,7 s → ação alternativa (acesso rápido)
+function bindTaps(el, onTap, onTriple, { delay = 0 } = {}) {
+  let n = 0;
+  let t0 = 0;
+  let timer = 0;
+  el.addEventListener('click', () => {
+    const now = performance.now();
+    if (now - t0 > 700) n = 0;
+    if (n === 0) t0 = now;
+    n++;
+    clearTimeout(timer);
+    if (n >= 3) { n = 0; navigator.vibrate?.(25); onTriple(); return; }
+    if (n === 1) {
+      if (delay) timer = setTimeout(() => { if (n === 1) onTap(); n = 0; }, delay);
+      else onTap();
+    }
+  });
+}
+
+// Acesso rápido escolhido no tablet (settings.quickKeys); sem escolha, usa "quick" do devices.json
+function quickKeys() {
+  if (Array.isArray(settings?.quickKeys)) return settings.quickKeys.filter(k => state.devices[k] && !state.devices[k].planned);
+  return Object.entries(state.devices).filter(([, d]) => d.quick && !d.planned).map(([k]) => k);
+}
+const isQuick = key => quickKeys().includes(key);
+function toggleQuick(key) {
+  const d = state.devices[key];
+  if (!d || d.planned) { toast('Dispositivos planeados não entram no acesso rápido', 'i-pin', true); return; }
+  const list = quickKeys();
+  const had = list.includes(key);
+  if (!had && list.length >= 6) { toast('O acesso rápido tem no máximo 6 cartões — retira um primeiro (3 toques)', 'i-pin', true); return; }
+  settings.quickKeys = had ? list.filter(k => k !== key) : [...list, key];
+  saveSettings(['quickKeys']);
+  quickSig = null;
+  renderQuick();
+  updateAll();
+  toast(`${d.short || d.name}: ${had ? 'retirado do' : 'adicionado ao'} acesso rápido`, 'i-pin');
+}
+const tileSig = list => list.map(([k, d]) => `${k}:${d.type}${d.planned ? 1 : 0}${d.offline ? 1 : 0}${d.hold ? 1 : 0}`).join(',');
 
 // Aviso curto de confirmação (cenas, porta, portão)
 let toastTimer = 0;
@@ -975,7 +1066,7 @@ async function quickAction(key) {
 }
 let quickSig = null;
 function renderQuick() {
-  const list = Object.entries(state.devices).filter(([, d]) => d.quick && !d.planned);
+  const list = quickKeys().map(k => [k, state.devices[k]]);
   const grid = document.getElementById('quick-grid');
   const sig = tileSig(list);
   if (sig !== quickSig) {
@@ -993,9 +1084,11 @@ function renderQuick() {
         </span>
         <span class="quick-name">${d.short || QUICK_NAME[d.type] || d.name}</span>
         <span class="quick-meta"></span>`;
-      if (!canControl(d)) b.disabled = true;
-      else if (d.hold) bindHold(b, () => quickAction(key), key);
-      else b.onclick = () => quickAction(key);
+      // 3 toques retiram-no do acesso rápido; no toque simples espera um instante para não
+      // disparar a ação quando a intenção é tocar 3 vezes
+      if (!canControl(d)) bindTaps(b, () => focusDevice(key), () => toggleQuick(key));
+      else if (d.hold) { bindHold(b, () => quickAction(key), key); bindTaps(b, () => {}, () => toggleQuick(key)); }
+      else bindTaps(b, () => quickAction(key), () => toggleQuick(key), { delay: 320 });
       grid.appendChild(b);
     });
     document.querySelector('.quick-card').hidden = !list.length;
@@ -1181,6 +1274,20 @@ const LABELS = [
   { id: 'suite', key: 'cortina_suite', floors: ['3'], icon: 'i-curtain', text: d => `<b>Suíte</b><span>${d.offline ? 'cortina offline' : d.state ? 'cortina aberta' : 'cortina fechada'}</span>` }
 ];
 const labelLayer = document.getElementById('labels');
+// linhas que ligam cada etiqueta ao objeto (desenhadas por baixo das etiquetas)
+const SVGNS = 'http://www.w3.org/2000/svg';
+const linkSvg = document.createElementNS(SVGNS, 'svg');
+linkSvg.setAttribute('class', 'label-links');
+labelLayer.prepend(linkSvg);
+function labelLink(L) {
+  if (!L.line) {
+    L.line = document.createElementNS(SVGNS, 'line');
+    L.dot = document.createElementNS(SVGNS, 'circle');
+    L.dot.setAttribute('r', '3');
+    linkSvg.append(L.line, L.dot);
+  }
+  return L;
+}
 LABELS.forEach(L => {
   const el = document.createElement('button');
   el.className = 'tag';
@@ -1200,6 +1307,7 @@ function updateLabelContent() {
   });
 }
 const _lv = new THREE.Vector3();
+const _lv2 = new THREE.Vector3();
 function updateLabelPositions() {
   const w = window.innerWidth;
   const h = window.innerHeight;
@@ -1208,19 +1316,28 @@ function updateLabelPositions() {
     if (visible) {
       if (L.key) {
         const obj = sceneObjects[L.key];
-        if (!obj) { visible = false; } else { obj.mesh.getWorldPosition(_lv); _lv.y += L.dy ?? 0.9; }
+        if (!obj) { visible = false; } else { obj.mesh.getWorldPosition(_lv); _lv.y += L.pointDy ?? 0; }   // pointDy: dorso dos animais
       } else {
         _lv.copy(L.point());
       }
     }
+    let ax = 0;
+    let ay = 0;
     if (visible) {
+      // ponto do objeto (onde a linha termina) e ponto da etiqueta (um pouco acima)
+      _lv2.copy(_lv).project(camera);
+      ax = (_lv2.x * 0.5 + 0.5) * w;
+      ay = (-_lv2.y * 0.5 + 0.5) * h;
+      _lv.y += L.dy ?? 0.9;
       _lv.project(camera);
-      visible = _lv.z < 1 && Math.abs(_lv.x) < 1.05 && Math.abs(_lv.y) < 1.05;
+      visible = _lv.z < 1 && _lv2.z < 1 && Math.abs(_lv.x) < 1.05 && Math.abs(_lv.y) < 1.05;
     }
-    if (!visible) { L.el.style.display = 'none'; L.box = null; return; }
+    labelLink(L);
+    if (!visible) { L.el.style.display = 'none'; L.box = null; L.line.style.display = 'none'; L.dot.style.display = 'none'; return; }
     L.el.style.display = '';
     const lw = L.el.offsetWidth;
-    L.box = { x: (_lv.x * 0.5 + 0.5) * w - lw / 2, y: (-_lv.y * 0.5 + 0.5) * h - 46, w: lw, h: 36 };
+    L.anchor = { x: ax, y: ay };
+    L.box = { x: (_lv.x * 0.5 + 0.5) * w - lw / 2, y: Math.min((-_lv.y * 0.5 + 0.5) * h - 36, ay - 52), w: lw, h: 36 };
   });
   // evita sobreposição: de cima para baixo, empurra a etiqueta para baixo/lado se colidir
   const placed = [];
@@ -1235,6 +1352,19 @@ function updateLabelPositions() {
     b.y = Math.max(b.y, freeRect.t + 6);
     placed.push(b);
     L.el.style.transform = `translate(${Math.round(b.x)}px, ${Math.round(b.y)}px)`;
+    // linha: do bordo da etiqueta mais próximo do objeto até ao objeto
+    const a = L.anchor;
+    const fromY = a.y >= b.y + b.h ? b.y + b.h : a.y <= b.y ? b.y : b.y + b.h / 2;
+    const fromX = THREE.MathUtils.clamp(a.x, b.x + 14, b.x + b.w - 14);
+    L.line.setAttribute('x1', fromX.toFixed(1));
+    L.line.setAttribute('y1', fromY.toFixed(1));
+    L.line.setAttribute('x2', a.x.toFixed(1));
+    L.line.setAttribute('y2', a.y.toFixed(1));
+    L.dot.setAttribute('cx', a.x.toFixed(1));
+    L.dot.setAttribute('cy', a.y.toFixed(1));
+    const hidden = L.el.offsetParent === null || getComputedStyle(L.el).display === 'none';
+    L.line.style.display = hidden ? 'none' : '';
+    L.dot.style.display = hidden ? 'none' : '';
   });
 }
 
@@ -1276,6 +1406,8 @@ window.addEventListener('pointerup', (e) => {
 
 let lastMotion = 0;
 let lastFrameT = performance.now();
+let ambientSway = null;
+const _swayV = new THREE.Vector3();
 let petFrame = false;
 function animate() {
   requestAnimationFrame(animate);
@@ -1303,7 +1435,24 @@ function animate() {
   if (floorAnim) { stepFloorAnim(); requestRender(); moving = true; }
   if (fly) { stepFly(); requestRender(); }
   const petsActive = typeof updatePets === 'function' && updatePets(dt, tNow);
+  const wxActive = typeof updateWeatherFx === 'function' && updateWeatherFx(dt, tNow);
+  if (wxActive) requestRender();
   if (petsActive) requestRender();
+  // Modo ambiente: a câmara balança devagar à volta da casa (±18° em ~70 s, leve aproximação)
+  if (ambient && !fly && !floorAnim && !controlsActive) {
+    if (!ambientSway) {
+      ambientSway = { t0: tNow, sph: new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target)) };
+    }
+    const t = (tNow - ambientSway.t0) / 1000;
+    const amp = nightFactor > 0.6 ? 0.18 : 0.32;
+    const sw = ambientSway.sph.clone();
+    sw.theta += Math.sin(t * Math.PI * 2 / 70) * amp;
+    sw.phi += Math.sin(t * Math.PI * 2 / 95) * 0.035;
+    sw.radius *= 1 + Math.sin(t * Math.PI * 2 / 120) * 0.025;
+    camera.position.copy(controls.target).add(_swayV.setFromSpherical(sw));
+    camera.lookAt(controls.target);
+    requestRender();
+  }
   const damping = controls.update();
   if (damping) requestRender();
   if (flashHelper) flashHelper.update();
@@ -1325,12 +1474,12 @@ function animate() {
   }
 
   // só os animais a mexer: chega desenhar a 30 fps
-  if (petsActive && !fly && !floorAnim && !controlsActive && !damping && !moving && !ambient) {
+  if (petsActive && !wxActive && !fly && !floorAnim && !controlsActive && !damping && !moving && !ambient) {
     petFrame = !petFrame;
     if (petFrame) return;
   }
   // no modo ambiente a rotação desenha a 20 fps (1 em cada 3 frames)
-  if (ambient && controls.autoRotate && !fly && !floorAnim) {
+  if (ambient && !fly && !floorAnim) {
     ambientFrame = (ambientFrame + 1) % 3;
     if (ambientFrame !== 0) return;
   }
@@ -1640,14 +1789,17 @@ function enterAmbient() {
   updateFraming();
   if (activeFloor !== 'all') selectFloor('all');
   else flyTo(VIEWS.all.pos, VIEWS.all.target);
-  controls.autoRotate = !still;
-  controls.autoRotateSpeed = 0.45;
+  controls.autoRotate = false;          // em vez de rodar sempre: balanço lento e subtil (ver animate)
+  ambientSway = null;
+  startWeatherFx();
   requestRender();
 }
 function exitAmbient() {
   if (!ambient) return;
   ambient = false;
   controls.autoRotate = false;
+  ambientSway = null;
+  if (wxOverride) startWeatherFx(); else stopWeatherFx();
   document.body.classList.remove('ambient', 'ambient-night');
   updateFraming();
   flyTo(VIEWS[activeFloor].pos, VIEWS[activeFloor].target);
@@ -2143,9 +2295,9 @@ function placePets(initial = false) {
 // Etiquetas dos animais no 3D
 PETS.forEach(p => {
   const L = {
-    id: `pet-${p.id}`, key: `pet_${p.id}`, pet: true, icon: 'i-paw', dy: 0.9,
+    id: `pet-${p.id}`, key: `pet_${p.id}`, pet: true, icon: 'i-paw', pointDy: p.species === 'cão' ? 0.42 : 0.3, dy: 0.75,
     get floors() { return ['all', PLACES[petLoc[p.id]].floor]; },
-    text: () => `<b>${p.name}</b><span>${PLACES[petLoc[p.id]].label}</span>`
+    text: () => `<b>${p.name}</b>`
   };
   const el = document.createElement('button');
   el.className = 'tag pet';
@@ -2272,14 +2424,14 @@ const SETTINGS_KEY = 'domo.settings';
 const SETTINGS_DEFAULT = {
   roof: false, labels: true, petLabels: true, petModels: true,
   cardEnergy: true, cardClimate: true, cardScenes: true, planned: true, weatherPill: true,
-  ao: true, quality: 'auto', idleMin: 2, tabletAo: true, tabletQuality: 'auto'
+  ao: true, quality: 'auto', idleMin: 2, tabletAo: true, tabletQuality: 'auto', quickKeys: null
 };
 var settings = (() => {   // var: pode ser consultado (como undefined) antes desta linha correr
   try { return { ...SETTINGS_DEFAULT, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; } catch { return { ...SETTINGS_DEFAULT }; }
 })();
 // As do tablet (mostrar/ocultar, modo ambiente, qualidade e AO do tablet) guardam-se no servidor e chegam
 // ao tablet pelo SSE. A qualidade e a AO do PC (quality, ao) ficam só no localStorage do PC.
-const SHARED_KEYS = ['roof', 'labels', 'petLabels', 'petModels', 'cardEnergy', 'cardClimate', 'cardScenes', 'planned', 'weatherPill', 'idleMin', 'tabletAo', 'tabletQuality'];
+const SHARED_KEYS = ['roof', 'labels', 'petLabels', 'petModels', 'cardEnergy', 'cardClimate', 'cardScenes', 'planned', 'weatherPill', 'idleMin', 'tabletAo', 'tabletQuality', 'quickKeys'];
 function cacheSettings() {
   try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* modo privado: fica só nesta sessão */ }
 }
@@ -2445,6 +2597,141 @@ window.addEventListener('pointerdown', (e) => {
 prepareSolids(roofSlab);
 prepareSolids(roofGroup);
 applySettings();
+
+// ---------------------------------------------------------------------------
+// TEMPO NO 3D (modo ambiente): chuva, trovoada, neve, nevoeiro, nublado — segundo o IPMA.
+// Pré-visualizar: ?wx=chuva|trovoada|neve|nevoeiro|nublado|sol (mostra também fora do modo ambiente)
+// ---------------------------------------------------------------------------
+const WX_ALIAS = { chuva: 'rain', trovoada: 'storm', neve: 'snow', nevoeiro: 'fog', nublado: 'cloud', sol: 'sun', limpo: 'sun' };
+const wxOverride = WX_ALIAS[qs.get('wx')] || null;
+function currentWx() {
+  if (wxOverride) return wxOverride;
+  const t = weather?.days?.[0]?.type;
+  return t != null ? wxKind(t) : 'sun';
+}
+const WX_BOX = { x0: -7, x1: 7, y0: -0.2, y1: 13, z0: -10, z1: 15 };
+let wxFx = null;          // { kind, rain?, snow?, saved }
+function makeRain(n) {
+  const pos = new Float32Array(n * 6);
+  const speed = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = THREE.MathUtils.randFloat(WX_BOX.x0, WX_BOX.x1);
+    const y = THREE.MathUtils.randFloat(WX_BOX.y0, WX_BOX.y1);
+    const z = THREE.MathUtils.randFloat(WX_BOX.z0, WX_BOX.z1);
+    pos.set([x, y, z, x + 0.05, y + 0.42, z + 0.03], i * 6);
+    speed[i] = THREE.MathUtils.randFloat(8.5, 12);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const m = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xc9d6e2, transparent: true, opacity: 0.55, depthWrite: false }));
+  m.frustumCulled = false;
+  m.userData.speed = speed;
+  return m;
+}
+function makeSnow(n) {
+  const pos = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    pos.set([THREE.MathUtils.randFloat(WX_BOX.x0, WX_BOX.x1), THREE.MathUtils.randFloat(WX_BOX.y0, WX_BOX.y1), THREE.MathUtils.randFloat(WX_BOX.z0, WX_BOX.z1)], i * 3);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const m = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 0.09, transparent: true, opacity: 0.9, depthWrite: false }));
+  m.frustumCulled = false;
+  return m;
+}
+const WX_LIGHT = { sun: 1, cloud: 0.55, rain: 0.4, storm: 0.28, fog: 0.5, snow: 0.6 };
+function startWeatherFx() {
+  stopWeatherFx();
+  const kind = currentWx();
+  const saved = { sun: sunLight.intensity, hemi: hemiLight.intensity, env: scene.environmentIntensity, fog: scene.fog };
+  const f = WX_LIGHT[kind] ?? 1;
+  sunLight.intensity *= f;
+  scene.environmentIntensity *= 0.6 + 0.4 * f;
+  hemiLight.intensity *= 0.75 + 0.25 * f;
+  const fx = { kind, saved, flashAt: 0, flashUntil: 0 };
+  if (kind === 'rain' || kind === 'storm') {
+    fx.rain = makeRain(LOW ? 900 : 1800);
+    scene.add(fx.rain);
+  }
+  if (kind === 'snow') {
+    fx.snow = makeSnow(LOW ? 700 : 1400);
+    scene.add(fx.snow);
+  }
+  if (kind === 'fog') scene.fog = new THREE.Fog(0xcfc7bd, 14, 46);
+  else if (kind === 'rain' || kind === 'storm') scene.fog = new THREE.Fog(0x9aa0a6, 24, 70);
+  document.body.dataset.wx = kind;
+  wxFx = fx;
+  invalidateShadows();
+}
+function stopWeatherFx() {
+  if (!wxFx) return;
+  const fx = wxFx;
+  wxFx = null;
+  [fx.rain, fx.snow].forEach(o => { if (o) { scene.remove(o); o.geometry.dispose(); o.material.dispose(); } });
+  sunLight.intensity = fx.saved.sun;
+  hemiLight.intensity = fx.saved.hemi;
+  scene.environmentIntensity = fx.saved.env;
+  scene.fog = fx.saved.fog;
+  delete document.body.dataset.wx;
+  invalidateShadows();
+}
+// devolve true enquanto há animação de tempo
+function updateWeatherFx(dt, now) {
+  const fx = wxFx;
+  if (!fx) return false;
+  if (fx.rain) {
+    const p = fx.rain.geometry.attributes.position;
+    const a = p.array;
+    const sp = fx.rain.userData.speed;
+    for (let i = 0; i < sp.length; i++) {
+      const o = i * 6;
+      const d = sp[i] * dt;
+      a[o + 1] -= d; a[o + 4] -= d;
+      a[o] += d * 0.08; a[o + 3] += d * 0.08;           // ligeiro vento
+      if (a[o + 1] < WX_BOX.y0) {
+        const y = WX_BOX.y1 + Math.random() * 2;
+        const x = THREE.MathUtils.randFloat(WX_BOX.x0, WX_BOX.x1);
+        a[o] = x; a[o + 1] = y; a[o + 3] = x + 0.05; a[o + 4] = y + 0.42;
+      }
+    }
+    p.needsUpdate = true;
+  }
+  if (fx.snow) {
+    const p = fx.snow.geometry.attributes.position;
+    const a = p.array;
+    for (let i = 0; i < a.length; i += 3) {
+      a[i + 1] -= dt * 0.9;
+      a[i] += Math.sin(now * 0.001 + i) * dt * 0.25;
+      if (a[i + 1] < WX_BOX.y0) a[i + 1] = WX_BOX.y1;
+    }
+    p.needsUpdate = true;
+  }
+  if (fx.kind === 'storm') {                            // relâmpagos de vez em quando
+    if (!fx.flashAt) fx.flashAt = now + 3000 + Math.random() * 6000;
+    if (now > fx.flashAt) {
+      fx.flashUntil = now + 90 + Math.random() * 120;
+      fx.flashAt = now + 4000 + Math.random() * 7000;
+    }
+    hemiLight.intensity = fx.saved.hemi * (0.75 + 0.25 * WX_LIGHT.storm) * (now < fx.flashUntil ? 4 : 1);
+  }
+  return !!(fx.rain || fx.snow || fx.kind === 'storm');
+}
+if (wxOverride && qs.get('ambient') !== '1') startWeatherFx();   // pré-visualização fora do modo ambiente
+
+// a luz do dia (de 5 em 5 min) repõe intensidades absolutas: volta a escurecer conforme o tempo
+const _baseTimeOfDay = applyTimeOfDay;
+applyTimeOfDay = function (hour) {
+  _baseTimeOfDay(hour);
+  const fx = wxFx;
+  if (!fx) return;
+  fx.saved.sun = sunLight.intensity;
+  fx.saved.hemi = hemiLight.intensity;
+  fx.saved.env = scene.environmentIntensity;
+  const f = WX_LIGHT[fx.kind] ?? 1;
+  sunLight.intensity *= f;
+  scene.environmentIntensity *= 0.6 + 0.4 * f;
+  hemiLight.intensity *= 0.75 + 0.25 * f;
+};
 
 // Permite abrir diretamente um piso: ?floor=1|2|3|all  e  ?roof=1
 const params = qs;

@@ -17,13 +17,19 @@ const SETTINGS_PATH = path.join(__dirname, 'config', 'settings.json');
 const SETTINGS_DEFAULTS = {
   roof: false, labels: true, petLabels: true, petModels: true,
   cardEnergy: true, cardClimate: true, cardScenes: true, planned: true,
-  weatherPill: true, idleMin: 3, tabletAo: true, tabletQuality: 'auto'
+  weatherPill: true, idleMin: 2, tabletAo: true, tabletQuality: 'auto',
+  quickKeys: null          // null = usar "quick" do devices.json; lista = escolha feita no tablet (3 toques)
 };
-const SETTINGS_ALLOWED = { idleMin: [0, 1, 3, 5, 10], tabletQuality: ['auto', 'low', 'high'] };
+// idleMin em minutos: 0,25 = 15 s, 0,5 = 30 s (1/3/10 ficam aceites por compatibilidade)
+const SETTINGS_ALLOWED = { idleMin: [0, 0.25, 0.5, 1, 2, 3, 5, 10], tabletQuality: ['auto', 'low', 'high'] };
 function cleanSettings(input) {
   const out = {};
   for (const [k, def] of Object.entries(SETTINGS_DEFAULTS)) {
     const v = input?.[k];
+    if (k === 'quickKeys') {                     // null ou lista curta de chaves de dispositivos
+      if (v === null || (Array.isArray(v) && v.length <= 12 && v.every(x => typeof x === 'string' && /^[a-z0-9_]{1,40}$/.test(x)))) out[k] = v;
+      continue;
+    }
     if (typeof v !== typeof def) continue;
     if (SETTINGS_ALLOWED[k] && !SETTINGS_ALLOWED[k].includes(v)) continue;
     out[k] = v;

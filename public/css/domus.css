@@ -1657,3 +1657,72 @@ body.hide-scenes .toast { bottom: calc(var(--edge) + 20px); }
   .quick-meta { font-size: 0.66rem; }
   .scene-sub { display: none; }
 }
+
+/* =====================================================================
+   Cartões de dispositivo: um controlo por tipo + marca de acesso rápido
+   ===================================================================== */
+.dev-tile { position: relative; cursor: pointer; }
+.dev-badge.warn { background: rgba(241, 200, 122, 0.18); color: var(--amber); }
+button.ctl-toggle { padding: 0; border: 0; cursor: pointer; flex-shrink: 0; }
+.dev-ctl { display: flex; gap: 6px; margin-top: 2px; }
+.ctl-pill {
+  position: relative;
+  flex: 1;
+  height: 38px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--line);
+  overflow: hidden;
+  transition: background 0.2s, transform 0.12s;
+}
+.ctl-pill svg:not(.ctl-ring) { width: 15px; height: 15px; }
+.ctl-pill:active, .ctl-pill.holding { transform: scale(0.97); background: rgba(255, 255, 255, 0.18); }
+.dev-tile.active .ctl-pill { background: rgba(255, 255, 255, 0.16); }
+.ctl-ring { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.ctl-ring circle { fill: none; stroke: transparent; }
+/* manter premido: a barra enche de baixo da pílula enquanto se segura */
+.ctl-pill.hold::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  width: 0;
+  background: var(--lime);
+  border-radius: 3px;
+}
+.ctl-pill.hold.holding::after { width: 100%; transition: width 0.65s linear; }
+.ctl-seg { flex: 1; display: flex; gap: 4px; padding: 3px; border-radius: 12px; background: rgba(0, 0, 0, 0.18); }
+.ctl-seg button { flex: 1; height: 32px; border-radius: 9px; font-size: 0.76rem; color: var(--muted); }
+.ctl-seg button.on { background: rgba(255, 255, 255, 0.9); color: #2b2825; font-weight: 500; }
+.quick-pin {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: none;
+  place-items: center;
+  background: var(--lime);
+  color: #23261f;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.25);
+}
+.quick-pin svg { width: 11px; height: 11px; stroke-width: 2.2; }
+.dev-tile.pinned .quick-pin { display: grid; }
+.dev-tile .dev-ic { margin-left: 0; }
+
+/* etiquetas: linha + ponto até ao objeto (substitui o pequeno traço fixo) */
+.tag::after { display: none; }
+.label-links { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.label-links line { stroke: rgba(255, 255, 255, 0.6); stroke-width: 1.2; }
+.label-links circle { fill: #fff; stroke: rgba(0, 0, 0, 0.35); stroke-width: 1; }
+/* sem marca de acesso rápido nos cartões dos dispositivos */
+.quick-pin, .dev-tile.pinned .quick-pin { display: none !important; }
