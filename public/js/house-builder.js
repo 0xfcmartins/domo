@@ -597,7 +597,7 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   addCamera(p2, 'camara_petcare', -1.15, 1.00, -5.15, -Math.PI / 2);
 
   // Sala (frente): TV na empena, sofá em L cinzento-claro, mesas de centro redondas sobrepostas
-  const matSofaGrey = new THREE.MeshStandardMaterial({ color: 0xd2cdc6, roughness: 0.95 });
+  const matSofaGrey = new THREE.MeshStandardMaterial({ color: 0xe2d9ca, roughness: 0.95 });   // creme (fotos 12/2026)
   const matThrow = new THREE.MeshStandardMaterial({ color: 0x8d8780, roughness: 0.95 });
   const matStone = new THREE.MeshStandardMaterial({ color: 0xcfc9c0, roughness: 0.6 });
   const matBronze = new THREE.MeshStandardMaterial({ color: 0x6f665c, roughness: 0.45, metalness: 0.5 });
@@ -606,7 +606,12 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   addBox(p2, 0.01, 1.05, 1.85, W / 2 - 0.055, 1.38, 4.05, new THREE.MeshStandardMaterial({ color: 0x0a0b0d, roughness: 0.08, metalness: 0.2 }));
   addBox(p2, 0.40, 0.30, 2.40, W / 2 - 0.21, 0.47, 4.05, matWalnut);                   // móvel suspenso
   // Sofá em L cinzento-claro, tapete e mesas de centro (como antes)
-  addBox(p2, 3.10, 0.02, 3.10, 1.15, 0.13, 3.75, matRug);                 // tapete de lã natural
+  // tapete creme com manchas verde-sálvia (foto da sala, 12/2026)
+  const matRugSala = new THREE.MeshStandardMaterial({
+    map: createMarbleTexture({ base: '#e6dfd2', vein: 'rgba(86, 102, 72, 0.9)', fine: 'rgba(120, 132, 100, 0.45)' }),
+    roughness: 0.97
+  });
+  addBox(p2, 3.10, 0.02, 3.10, 1.15, 0.13, 3.75, matRugSala);
   addBox(p2, 0.96, 0.42, 3.50, -0.37, 0.35, 3.60, matSofaGrey);           // sofá principal
   addBox(p2, 0.22, 0.40, 3.50, -0.76, 0.74, 3.60, matSofaGrey);           // costas
   addBox(p2, 0.96, 0.26, 0.22, -0.37, 0.69, 5.24, matSofaGrey);           // braço
@@ -614,10 +619,43 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   [2.55, 3.25, 3.95, 4.65].forEach(pz => addBox(p2, 0.16, 0.36, 0.48, -0.56, 0.75, pz, matSofaGrey));
   addBox(p2, 0.14, 0.30, 0.42, -0.56, 0.72, 4.30, matThrow);              // almofada escura
   addBox(p2, 0.55, 0.03, 0.70, 0.55, 0.58, 2.45, matThrow);               // manta
-  addCylinder(p2, 0.42, 0.04, 1.30, 0.42, 4.05, matStone);                // mesa de centro alta (pedra)
-  addCylinder(p2, 0.04, 0.30, 1.30, 0.26, 4.05, matBronze);
-  addCylinder(p2, 0.34, 0.03, 1.55, 0.30, 4.55, matBronze);               // mesa baixa (bronze)
-  addCylinder(p2, 0.035, 0.18, 1.55, 0.20, 4.55, matBronze);
+  // mesas de centro (fotos): alta com tampo branco e pés dourados cruzados, baixa em nogueira
+  addCylinder(p2, 0.42, 0.04, 1.30, 0.46, 4.05, matMarble);
+  [0, Math.PI / 3, (2 * Math.PI) / 3].forEach(a => {
+    const leg = addBox(p2, 0.74, 0.02, 0.02, 1.30, 0.44, 4.05, matGold);   // aro sob o tampo
+    leg.rotation.y = a;
+  });
+  [0.3, 2.4, 4.5].forEach(a => addBox(p2, 0.02, 0.32, 0.02, 1.30 + Math.cos(a) * 0.36, 0.28, 4.05 + Math.sin(a) * 0.36, matGold));
+  addCylinder(p2, 0.34, 0.03, 1.55, 0.31, 4.55, matWalnut);               // mesa baixa (nogueira)
+  [1.0, 3.1, 5.2].forEach(a => addBox(p2, 0.02, 0.18, 0.02, 1.55 + Math.cos(a) * 0.28, 0.21, 4.55 + Math.sin(a) * 0.28, matGold));
+  // Árvore de Natal nevada ao canto junto à varanda (só de dezembro a 6 de janeiro)
+  const today = new Date();
+  if (today.getMonth() === 11 || (today.getMonth() === 0 && today.getDate() <= 6)) {
+    const matTree = new THREE.MeshStandardMaterial({ color: 0x9fb39a, roughness: 0.95 });   // verde polvilhado de branco
+    const matBulb = new THREE.MeshStandardMaterial({ color: 0xfff1c9, emissive: 0xffd98a, emissiveIntensity: 1.6 });
+    const tx = W / 2 - 0.50;
+    const tz = ZF - 0.75;
+    [[0.52, 0.70, 0.55], [0.40, 0.60, 0.95], [0.27, 0.50, 1.30]].forEach(([r, h, y]) => {
+      const c = new THREE.Mesh(new THREE.ConeGeometry(r, h, 14), matTree);
+      c.position.set(tx, 0.13 + y, tz);
+      c.castShadow = c.receiveShadow = true;
+      p2.add(c);
+    });
+    addCylinder(p2, 0.04, 0.25, tx, 0.25, tz, matWalnut);
+    const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.07), matGold);
+    star.position.set(tx, 1.72, tz);
+    p2.add(star);
+    const bulbGeo = new THREE.SphereGeometry(0.018, 6, 4);
+    for (let i = 0; i < 40; i++) {
+      const t = i / 40;
+      const y = 0.45 + t * 1.15;
+      const r = 0.50 * (1 - t) + 0.06;
+      const a = i * 2.4;
+      const b = new THREE.Mesh(bulbGeo, matBulb);
+      b.position.set(tx + Math.cos(a) * r, 0.13 + y, tz + Math.sin(a) * r);
+      p2.add(b);
+    }
+  }
   // Cortinados leves junto ao envidraçado
   const matSheer = new THREE.MeshStandardMaterial({ color: 0xefe7db, roughness: 1, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
   [2.78, -0.02].forEach((cx, i) => {
