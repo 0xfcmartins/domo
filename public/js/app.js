@@ -2618,7 +2618,8 @@ function currentWx() {
   const t = weather?.days?.[0]?.type;
   return t != null ? wxKind(t) : 'sun';
 }
-const WX_BOX = { x0: -7, x1: 7, y0: -0.2, y1: 13, z0: -10, z1: 15 };
+// volume grande à volta da casa: a chuva enche a vista toda, não só o recorte da maquete
+const WX_BOX = { x0: -50, x1: 50, y0: -6, y1: 30, z0: -45, z1: 50 };
 var wxFx = null;          // { kind, rain?, snow?, saved }
 function makeRain(n) {
   const pos = new Float32Array(n * 6);
@@ -2632,7 +2633,7 @@ function makeRain(n) {
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const m = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xc9d6e2, transparent: true, opacity: 0.55, depthWrite: false }));
+  const m = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xdbe4ee, transparent: true, opacity: 0.7, depthWrite: false }));
   m.frustumCulled = false;
   m.userData.speed = speed;
   return m;
@@ -2659,11 +2660,11 @@ function startWeatherFx() {
   hemiLight.intensity *= 0.75 + 0.25 * f;
   const fx = { kind, saved, flashAt: 0, flashUntil: 0 };
   if (kind === 'rain' || kind === 'storm') {
-    fx.rain = makeRain(LOW ? 900 : 1800);
+    fx.rain = makeRain(LOW ? 7000 : 12000);
     scene.add(fx.rain);
   }
   if (kind === 'snow') {
-    fx.snow = makeSnow(LOW ? 700 : 1400);
+    fx.snow = makeSnow(LOW ? 5000 : 9000);
     scene.add(fx.snow);
   }
   if (kind === 'fog') scene.fog = new THREE.Fog(0xcfc7bd, 14, 46);
