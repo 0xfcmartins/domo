@@ -2737,31 +2737,99 @@ function currentWx() {
 // volume grande à volta da casa: a chuva enche a vista toda, não só o recorte da maquete
 const WX_BOX = { x0: -50, x1: 50, y0: -6, y1: 30, z0: -45, z1: 50 };
 var wxFx = null;          // { kind, rain?, snow?, saved }
+// Chuva e neve caem na GPU: cada partícula tem posição base + velocidade e o vertex shader
+// calcula a altura com o tempo (mod na altura da caixa). O CPU só atualiza um uniform por frame.
+const WX_VS_COMMON = `
+  uniform float uTime; uniform vec3 uMin; uniform vec3 uSize; uniform float uWind;
+  attribute float aSpeed;
+  varying float vFade;
+  vec3 fall(vec3 p) {
+    float y = mod(p.y - aSpeed * uTime - uMin.y, uSize.y) + uMin.y;
+    float x = mod(p.x + uWind * uTime - uMin.x, uSize.x) + uMin.x;
+    return vec3(x, y, p.z);
+  }`;
+function wxUniforms() {
+  return {
+    uTime: { value: 0 },
+    uMin: { value: new THREE.Vector3(WX_BOX.x0, WX_BOX.y0, WX_BOX.z0) },
+    uSize: { value: new THREE.Vector3(WX_BOX.x1 - WX_BOX.x0, WX_BOX.y1 - WX_BOX.y0, WX_BOX.z1 - WX_BOX.z0) },
+    uWind: { value: 0 },
+    uColor: { value: new THREE.Color(0xdbe4ee) },
+    uOpacity: { value: 0.85 }
+  };
+}
 function makeRain(n) {
   const pos = new Float32Array(n * 6);
-  const speed = new Float32Array(n);
+  const top = new Float32Array(n * 2);
+  const speed = new Float32Array(n * 2);
   for (let i = 0; i < n; i++) {
     const x = THREE.MathUtils.randFloat(WX_BOX.x0, WX_BOX.x1);
     const y = THREE.MathUtils.randFloat(WX_BOX.y0, WX_BOX.y1);
     const z = THREE.MathUtils.randFloat(WX_BOX.z0, WX_BOX.z1);
-    pos.set([x, y, z, x + 0.05, y + 0.42, z + 0.03], i * 6);
-    speed[i] = THREE.MathUtils.randFloat(8.5, 12);
+    pos.set([x, y, z, x, y, z], i * 6);              // os dois vértices partem do mesmo ponto
+    top.set([0, 1], i * 2);
+    const v = THREE.MathUtils.randFloat(8.5, 12);
+    speed.set([v, v], i * 2);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const m = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xdbe4ee, transparent: true, opacity: 0.7, depthWrite: false }));
+  g.setAttribute('aTop', new THREE.BufferAttribute(top, 1));
+  g.setAttribute('aSpeed', new THREE.BufferAttribute(speed, 1));
+  const u = wxUniforms();
+  u.uWind.value = 0.8;
+  const mat = new THREE.ShaderMaterial({
+    uniforms: u, transparent: true, depthWrite: false,
+    vertexShader: `${WX_VS_COMMON}
+      attribute float aTop;
+      void main() {
+        vec3 p = fall(position);
+        p += aTop * vec3(0.05, 0.42, 0.03);           // risco inclinado pelo vento
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        vFade = 1.0 - smoothstep(80.0, 130.0, -mv.z);  // longe: dissolve no fundo
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `uniform vec3 uColor; uniform float uOpacity; varying float vFade;
+      void main() { gl_FragColor = vec4(uColor, uOpacity * vFade); }`
+  });
+  const m = new THREE.LineSegments(g, mat);
   m.frustumCulled = false;
-  m.userData.speed = speed;
   return m;
 }
 function makeSnow(n) {
   const pos = new Float32Array(n * 3);
+  const speed = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     pos.set([THREE.MathUtils.randFloat(WX_BOX.x0, WX_BOX.x1), THREE.MathUtils.randFloat(WX_BOX.y0, WX_BOX.y1), THREE.MathUtils.randFloat(WX_BOX.z0, WX_BOX.z1)], i * 3);
+    speed[i] = THREE.MathUtils.randFloat(0.6, 1.2);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const m = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 0.09, transparent: true, opacity: 0.9, depthWrite: false }));
+  g.setAttribute('aSpeed', new THREE.BufferAttribute(speed, 1));
+  const u = wxUniforms();
+  u.uColor.value.set(0xffffff);
+  u.uOpacity.value = 0.9;
+  u.uWind.value = 0.25;
+  u.uPx = { value: renderer.getPixelRatio() };
+  const mat = new THREE.ShaderMaterial({
+    uniforms: u, transparent: true, depthWrite: false,
+    vertexShader: `${WX_VS_COMMON}
+      uniform float uPx;
+      void main() {
+        vec3 p = fall(position);
+        p.x += sin(uTime * 0.9 + position.y * 3.0) * 0.35;   // flocos a balançar
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        vFade = 1.0 - smoothstep(80.0, 130.0, -mv.z);
+        gl_PointSize = max(2.0, 0.09 * 1100.0 * uPx / -mv.z);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `uniform vec3 uColor; uniform float uOpacity; varying float vFade;
+      void main() {
+        float d = length(gl_PointCoord - 0.5);
+        if (d > 0.5) discard;
+        gl_FragColor = vec4(uColor, uOpacity * vFade * smoothstep(0.5, 0.2, d));
+      }`
+  });
+  const m = new THREE.Points(g, mat);
   m.frustumCulled = false;
   return m;
 }
@@ -2840,33 +2908,7 @@ function stopWeatherFx() {
 function updateWeatherFx(dt, now) {
   const fx = wxFx;
   if (!fx) return false;
-  if (fx.rain) {
-    const p = fx.rain.geometry.attributes.position;
-    const a = p.array;
-    const sp = fx.rain.userData.speed;
-    for (let i = 0; i < sp.length; i++) {
-      const o = i * 6;
-      const d = sp[i] * dt;
-      a[o + 1] -= d; a[o + 4] -= d;
-      a[o] += d * 0.08; a[o + 3] += d * 0.08;           // ligeiro vento
-      if (a[o + 1] < WX_BOX.y0) {
-        const y = WX_BOX.y1 + Math.random() * 2;
-        const x = THREE.MathUtils.randFloat(WX_BOX.x0, WX_BOX.x1);
-        a[o] = x; a[o + 1] = y; a[o + 3] = x + 0.05; a[o + 4] = y + 0.42;
-      }
-    }
-    p.needsUpdate = true;
-  }
-  if (fx.snow) {
-    const p = fx.snow.geometry.attributes.position;
-    const a = p.array;
-    for (let i = 0; i < a.length; i += 3) {
-      a[i + 1] -= dt * 0.9;
-      a[i] += Math.sin(now * 0.001 + i) * dt * 0.25;
-      if (a[i + 1] < WX_BOX.y0) a[i + 1] = WX_BOX.y1;
-    }
-    p.needsUpdate = true;
-  }
+  [fx.rain, fx.snow].forEach(o => { if (o) o.material.uniforms.uTime.value = now / 1000; });
   if (fx.kind === 'storm') {                            // relâmpagos de vez em quando
     if (!fx.flashAt) fx.flashAt = now + 3000 + Math.random() * 6000;
     if (now > fx.flashAt) {
