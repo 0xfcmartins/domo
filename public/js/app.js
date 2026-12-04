@@ -384,67 +384,74 @@ window.runScene = (sceneName) => {
 const FLOOR_Y_ALL = { 1: 0, 2: 3.1, 3: 6.2 };
 let floorAnim = null;
 function floorFinalY(p) { return activeFloor === 'all' ? FLOOR_Y_ALL[p] : 0; }
-// Regra: nada desce abaixo do chão. Descer de piso = os de cima levantam e revelam o de baixo;
-// subir de piso = o novo cai de cima; "Casa" = o piso atual sobe para a pilha e os de cima caem.
+// Transições de piso — uma só regra para todos os casos:
+//  · pisos que SAEM: sobem um pouco e encolhem até desaparecer (à volta do centro da casa),
+//    por isso nunca tapam o piso de destino;
+//  · pisos que ENTRAM: o inverso — crescem do centro e assentam, com um ligeiro atraso;
+//  · o piso que FICA: desliza para a nova altura.
+const EASE = {
+  io: x => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2),
+  in: x => x * x * x,
+  out: x => 1 - Math.pow(1 - x, 3),
+  back: x => { const c1 = 1.2, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); }
+};
+const T_STAY = 620, T_LEAVE = 420, T_ENTER = 540, T_ENTER_DELAY = 150;
 function startFloorAnim(mode, instant) {
-  const visibleNow = [1, 2, 3].filter(p => floorGroups[p].visible);
+  const wasShown = p => floorGroups[p].visible;
+  const visibleNow = [1, 2, 3].filter(wasShown);
   const prev = visibleNow.length > 1 ? 'all' : String(visibleNow[0] ?? mode);
+  const willShow = p => mode === 'all' || String(p) === mode;
+  const finalY = p => (mode === 'all' ? FLOOR_Y_ALL[p] : 0);
+  const ref = mode === 'all' ? 0 : Number(mode);
   const tracks = [];
-  // fromS/toS: escala vertical (crescer/encolher a partir do chão) — evita aparecer/desaparecer de repente
-  const add = (p, fromY, toY, endVisible, delay = 0, fromS = 1, toS = 1, durF = 1) => {
-    const g = floorGroups[p];
-    g.visible = true;
-    g.position.y = fromY;
-    g.scale.y = fromS;
-    tracks.push({ g, fromY, toY, endVisible, delay, fromS, toS, durF });
-  };
-  [1, 2, 3].forEach((p, i) => {
+  [1, 2, 3].forEach(p => {
     const g = floorGroups[p];
     const y = g.position.y;
-    if (mode === 'all') {
-      const toY = FLOOR_Y_ALL[p];
-      if (prev === 'all') add(p, y, toY, true);
-      else if (p === Number(prev)) add(p, y, toY, true);                 // o piso atual sobe para a pilha
-      else if (p < Number(prev)) add(p, toY, toY, true, 320, 0.02, 1);    // os de baixo crescem depois de o atual passar
-      else { add(p, toY + 5 + i * 1.2, toY, true, (p - Number(prev)) * 110); tracks[tracks.length - 1].back = true; }   // os de cima caem em cascata
-      return;
-    }
-    const m = Number(mode);
-    if (prev === 'all') {
-      if (p === m) add(p, y, 0, true);                                    // desce até ao chão
-      else if (p < m) add(p, y, y, false, 0, 1, 0.02, 0.45);              // os de baixo encolhem para dar lugar
-      else add(p, y, y + 8, false);                                       // os de cima levantam e saem
+    const tr = { g, fromY: y, toY: finalY(p), fromS: 1, toS: 1, delay: 0, dur: T_STAY, ease: 'io', endVisible: true };
+    if (wasShown(p) && willShow(p)) {
+      // fica: desliza
+    } else if (wasShown(p) && !willShow(p)) {
+      Object.assign(tr, { toY: p > ref ? y + 1.8 : y, toS: 0, dur: T_LEAVE, ease: 'in', endVisible: false });
+    } else if (!wasShown(p) && willShow(p)) {
+      const order = mode === 'all' ? p - 1 : 0;
+      const fromAbove = mode === 'all' || prev === 'all' || Number(mode) > Number(prev);
+      Object.assign(tr, {
+        fromY: fromAbove ? finalY(p) + 1.8 : finalY(p), fromS: 0, dur: T_ENTER, ease: 'out',
+        delay: T_ENTER_DELAY + order * 90
+      });
     } else {
-      const a = Number(prev);
-      if (p === m && m > a) { add(p, 3.5, 0, true, 160); tracks[tracks.length - 1].back = true; }   // subir: o novo cai de cima
-      else if (p === m) add(p, 0, 0, true);                               // descer: já está no lugar, é revelado
-      else if (p === a && m < a) add(p, y, y + 8, false);                 // descer: o atual levanta e sai
-      else if (p === a) add(p, y, y, false, 0, 1, 0.02, 0.4);             // subir: o atual encolhe para o chão
-      else g.visible = false;
+      return;   // continua escondido
     }
+    g.visible = true;
+    g.position.y = tr.fromY;
+    g.scale.setScalar(Math.max(tr.fromS, 0.0001));
+    tracks.push(tr);
   });
 
-  // Paredes: entre "cortadas" (1,15 m) e "inteiras" (3,10 m) a crescer/encolher em vez de saltar
+  // Paredes: entre "cortadas" (1,15 m) e "inteiras" (3,10 m) a crescer/encolher
   const CUT = 1.15 / 3.1;
   const toAll = mode === 'all' && prev !== 'all';
   const fromAll = mode !== 'all' && prev === 'all';
   [1, 2, 3].forEach(p => {
     const ex = exteriors[p];
-    if (toAll || fromAll) { ex.full.visible = true; ex.cut.visible = false; }
+    if (toAll || fromAll) { ex.full.visible = true; ex.cut.visible = false; ex.full.scale.y = toAll ? CUT : 1; }
     else { ex.full.visible = mode === 'all'; ex.cut.visible = mode !== 'all'; ex.full.scale.y = 1; }
   });
-  // Cobertura: sai por cima ao deixar a casa completa; desce por último ao voltar
+  // Cobertura: sobe e sai ao deixar a casa completa; desce e assenta por último ao voltar
   roofSlab.visible = mode === 'all' || fromAll;
-  const roofFrom = toAll ? 7 : roofSlab.position.y;
-  const roofTo = mode === 'all' ? 0 : fromAll ? 9 : roofSlab.position.y;
-
+  const roofFrom = toAll ? 3.5 : 0;
+  const roofTo = fromAll ? 3.5 : 0;
   document.body.classList.add('floor-anim');
-  floorAnim = { tracks, t0: performance.now(), dur: 650, mode, toAll, fromAll, CUT, roofFrom, roofTo };
+  floorAnim = { tracks, t0: performance.now(), mode, toAll, fromAll, CUT, roofFrom, roofTo };
   if (instant) finishFloorAnim();
 }
 function finishFloorAnim() {
   const fa = floorAnim;
-  fa.tracks.forEach(tr => { tr.g.position.y = tr.toY; tr.g.scale.y = 1; tr.g.visible = tr.endVisible; });
+  fa.tracks.forEach(tr => {
+    tr.g.position.y = tr.toY;
+    tr.g.scale.setScalar(1);
+    tr.g.visible = tr.endVisible;
+  });
   [1, 2, 3].forEach(p => {
     const ex = exteriors[p];
     ex.full.scale.y = 1;
@@ -461,28 +468,34 @@ function finishFloorAnim() {
 // Depuração: ?from=1&to=all&animt=0.4 congela a transição a 40% (para screenshots)
 const ANIM_FREEZE = qs.get('animt') !== null ? Number(qs.get('animt')) : null;
 function stepFloorAnim(now) {
-  if (ANIM_FREEZE !== null) now = floorAnim.t0 + ANIM_FREEZE * (floorAnim.dur + 220);
-  const ease = x => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
-  const easeBack = x => { const c1 = 1.15, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };   // aterra com um pequeno ressalto
-  let done = true;
   const fa = floorAnim;
+  if (ANIM_FREEZE !== null) now = fa.t0 + ANIM_FREEZE * 900;
+  const t = now - fa.t0;
+  let done = true;
   fa.tracks.forEach(tr => {
-    const k = THREE.MathUtils.clamp((now - fa.t0 - tr.delay) / (fa.dur * tr.durF), 0, 1);
+    const k = THREE.MathUtils.clamp((t - tr.delay) / tr.dur, 0, 1);
     if (k < 1) done = false;
-    tr.g.position.y = tr.fromY + (tr.toY - tr.fromY) * (tr.back ? easeBack(k) : ease(k));
-    tr.g.scale.y = tr.fromS + (tr.toS - tr.fromS) * ease(k);
-    // quase espalmado parece uma "panqueca": esconde até ter altura legível
-    if (tr.fromS !== 1 || tr.toS !== 1) tr.g.visible = tr.g.scale.y > 0.12;
+    const e = EASE[tr.ease](k);
+    tr.g.position.y = tr.fromY + (tr.toY - tr.fromY) * e;
+    const sc = tr.fromS + (tr.toS - tr.fromS) * (tr.ease === 'back' ? Math.min(1, e) : e);
+    tr.g.scale.setScalar(Math.max(sc, 0.0001));
+    if (tr.fromS !== 1 || tr.toS !== 1) tr.g.visible = sc > 0.05;
   });
-  // paredes a crescer (entrar na casa completa) ou a encolher (sair dela)
-  const kw = ease(THREE.MathUtils.clamp((now - fa.t0) / fa.dur, 0, 1));
+  // paredes: crescem a acompanhar a casa a juntar-se; encolhem logo ao sair
+  const kw = EASE.io(THREE.MathUtils.clamp(t / T_STAY, 0, 1));
   if (fa.toAll || fa.fromAll) {
     const sy = fa.toAll ? fa.CUT + (1 - fa.CUT) * kw : 1 - (1 - fa.CUT) * kw;
     [1, 2, 3].forEach(p => { exteriors[p].full.scale.y = sy; });
   }
-  // cobertura: ao entrar desce no fim (atraso), ao sair sobe logo
-  const kr = fa.toAll ? ease(THREE.MathUtils.clamp((now - fa.t0 - 260) / fa.dur, 0, 1)) : kw;
-  if (fa.toAll && kr < 1) done = false;
+  // cobertura: ao sair sobe já (e some quando o piso 3 também sai); ao entrar assenta no fim
+  let kr;
+  if (fa.toAll) {
+    kr = EASE.out(THREE.MathUtils.clamp((t - 320) / 460, 0, 1));
+    if (kr < 1) done = false;
+  } else {
+    kr = EASE.in(THREE.MathUtils.clamp(t / T_LEAVE, 0, 1));
+    if (fa.fromAll && kr >= 1) roofSlab.visible = false;
+  }
   roofSlab.position.y = fa.roofFrom + (fa.roofTo - fa.roofFrom) * kr;
   roofGroup.position.y = roofSlab.position.y;
   if (done && ANIM_FREEZE === null) finishFloorAnim();
@@ -1893,12 +1906,13 @@ function playIntro() {
   const tracks = vis.map((p, i) => {
     const g = floorGroups[p];
     const toY = g.position.y;
-    g.position.y = toY + 5 + i * 1.4;
-    return { g, fromY: g.position.y, toY, endVisible: true, delay: 120 + i * 150, fromS: 1, toS: 1, durF: 1.15, back: true };
+    g.position.y = toY + 2.6;
+    g.scale.setScalar(0.0001);
+    return { g, fromY: toY + 2.6, toY, fromS: 0, toS: 1, delay: 140 + i * 160, dur: 720, ease: 'back', endVisible: true };
   });
   const isAll = activeFloor === 'all';
   if (isAll) [1, 2, 3].forEach(p => { exteriors[p].full.scale.y = 1.15 / 3.1; });
-  floorAnim = { tracks, t0: performance.now(), dur: 700, mode: activeFloor, toAll: isAll, fromAll: false, CUT: 1.15 / 3.1, roofFrom: isAll ? 7 : 0, roofTo: 0 };
+  floorAnim = { tracks, t0: performance.now(), mode: activeFloor, toAll: isAll, fromAll: false, CUT: 1.15 / 3.1, roofFrom: isAll ? 3.5 : 0, roofTo: 0 };
   document.body.classList.add('floor-anim', 'intro');
   requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove('intro')));
 }
