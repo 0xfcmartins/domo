@@ -134,8 +134,9 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
    * openings: [{ x0, x1, y0, y1 }] — o resto da parede é preenchido até à altura h.
    */
   function addFacadeWall(group, z, h, openings, mat = matOliveWall, t = 0.22) {
-    const xMin = -W / 2 - 0.22;
-    const xMax = W / 2 + 0.22;
+    // entre as faces interiores das lâminas: sem faces coplanares com elas (evita "z-fighting" a piscar)
+    const xMin = -W / 2;
+    const xMax = W / 2;
     const cuts = [xMin, xMax];
     openings.forEach(o => cuts.push(o.x0, o.x1));
     const xs = [...new Set(cuts)].sort((a, b) => a - b);
@@ -165,6 +166,8 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
     full.userData.bakeRoot = true;
     full.visible = false;
     group.add(cut, full);
+    // as lâminas cobrem também a espessura das fachadas (cantos fechados, sem sobreposição coplanar)
+    finLength = Math.max(finLength, L + 0.44);
 
     addBox(cut, 0.22, H, finLength, -W / 2 - 0.11, H / 2, 0, matFacadeWhite);
     addBox(cut, 0.22, H, finLength, W / 2 + 0.11, H / 2, 0, matFacadeWhite);

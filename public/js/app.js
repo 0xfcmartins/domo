@@ -2272,7 +2272,7 @@ const SETTINGS_KEY = 'domo.settings';
 const SETTINGS_DEFAULT = {
   roof: false, labels: true, petLabels: true, petModels: true,
   cardEnergy: true, cardClimate: true, cardScenes: true, planned: true, weatherPill: true,
-  ao: true, quality: 'auto', idleMin: 3, tabletAo: true, tabletQuality: 'auto'
+  ao: true, quality: 'auto', idleMin: 2, tabletAo: true, tabletQuality: 'auto'
 };
 var settings = (() => {   // var: pode ser consultado (como undefined) antes desta linha correr
   try { return { ...SETTINGS_DEFAULT, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; } catch { return { ...SETTINGS_DEFAULT }; }
@@ -2342,7 +2342,7 @@ const SETTINGS_UI = [
   { k: 'cardScenes', label: 'Cenas' },
   { k: 'planned', label: 'Dispositivos planeados', note: 'só no operador' },
   { k: 'weatherPill', label: 'Meteorologia na barra de topo' },
-  { k: 'idleMin', label: 'Modo ambiente após', options: [[1, '1 min'], [3, '3 min'], [5, '5 min'], [10, '10 min'], [0, 'Nunca']] },
+  { k: 'idleMin', label: 'Modo ambiente após', options: [[0.25, '15 s'], [0.5, '30 s'], [2, '2 min'], [5, '5 min'], [0, 'Nunca']] },
   { group: 'Desempenho do tablet' },
   { k: 'tabletAo', label: 'Oclusão ambiente (qualidade em repouso)' },
   { k: 'tabletQuality', label: 'Qualidade', options: [['auto', 'Auto'], ['low', 'Leve'], ['high', 'Alta']], note: 'o tablet recarrega' },

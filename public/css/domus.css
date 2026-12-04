@@ -1610,3 +1610,50 @@ body.hide-scenes .toast { bottom: calc(var(--edge) + 20px); }
   .quick-glyph { width: 23px; height: 23px; }
   .quick-name { font-size: 0.8rem; }
 }
+
+/* =====================================================================
+   ECRÃS BAIXOS / ESTREITOS (tablet com barras do Chrome e zoom de ecrã,
+   ex.: Galaxy Tab S7 a 1204×585; em ecrã inteiro ~1204×753)
+   ===================================================================== */
+.topbar-right { flex-shrink: 0; }
+.eco-pill { min-width: 0; overflow: hidden; }
+.eco-pill > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 1240px) {
+  .brand-name { display: none; }
+  .brand { min-width: 0; padding-right: 0; }
+  .topbar { gap: 8px; }
+  .floor-btn { padding: 0 12px; }
+  .eco-pill { font-size: 0.78rem; padding: 0 10px 0 5px; }
+  .wx-pill { padding: 0 10px 0 5px; font-size: 0.8rem; }
+}
+
+@media (orientation: landscape) and (max-height: 760px) {
+  :root { --top-h: 50px; --bottom-h: 112px; }
+  .greeting p { display: none; }
+  .greeting h1 { font-size: 1.45rem; }
+  .quick-card, .comfort-card { padding: 12px; gap: 8px; }
+  .quick-card .card-head .round-ic, .comfort-card .card-head .round-ic { width: 34px; height: 34px; }
+  .quick-card .card-head h3, .comfort-card .card-head h3 { font-size: 0.95rem; }
+  .quick-grid { gap: 8px; }
+  .quick { padding: 8px 4px 7px; gap: 2px; }
+  .quick-ic { width: 46px; height: 46px; }
+  .quick-glyph { width: 21px; height: 21px; }
+  .quick-name { font-size: 0.8rem; margin-top: 2px; }
+  .ring { width: 92px; height: 92px; }
+  .ring-val span { font-size: 1.45rem; }
+  .bottom-row { padding: 10px 12px 12px; gap: 8px; }
+}
+
+@media (orientation: landscape) and (max-height: 640px) {
+  .greeting { display: none; }
+  /* a coluna esquerda pode deslizar se ainda assim não couber */
+  .left-col { overflow-y: auto; touch-action: pan-y; scrollbar-width: none; pointer-events: auto; }
+  .left-col::-webkit-scrollbar { display: none; }
+  .comfort-card .card-head { display: none; }
+  .ring { width: 80px; height: 80px; }
+  .ring-val span { font-size: 1.3rem; }
+  .quick-ic { width: 40px; height: 40px; }
+  .quick-meta { font-size: 0.66rem; }
+  .scene-sub { display: none; }
+}
