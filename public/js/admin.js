@@ -44,6 +44,7 @@ const run = (p, okMsg) => p.then(j => { if (okMsg) toast(okMsg); return j; }).ca
 
 function stateText(d) {
   if (d.planned) return 'Planeado';
+  if (!d.link) return 'Sem ligação';
   if (d.offline) return 'Offline';
   switch (d.type) {
     case 'blind': case 'curtain': return d.state ? 'Aberto' : 'Fechado';
@@ -64,7 +65,7 @@ const ACTION = {
   lock: d => (d.state ? 'Destrancar' : 'Trancar'), charger: d => (d.state ? 'Pausar' : 'Retomar'),
   vacuum: d => (d.state ? 'Para a base' : 'Aspirar')
 };
-const canControl = d => !d.planned && !d.offline && !READONLY.has(d.type);
+const canControl = d => !d.planned && !d.offline && !READONLY.has(d.type) && d.readOnly === false;
 async function command(key) {
   const d = store.devices[key];
   if (!canControl(d)) return;
@@ -148,6 +149,15 @@ function render() {
   if (view === 'pets') renderPets();
 }
 
+// energia simulada só com ?sim=1 (até haver inversor/contador no HA); sem isso mostra só medições reais
+const SIM = new URLSearchParams(location.search).get('sim') === '1';
+function energyNow() {
+  const real = Object.values(store?.devices || {}).filter(d => !d.planned && d.link && !d.offline);
+  const solar = real.filter(d => d.type === 'solar').reduce((a, d) => a + (d.genW || 0), 0);
+  const load = real.filter(d => d.type !== 'solar').reduce((a, d) => a + (d.powerW || 0), 0);
+  return { solarW: solar, loadW: load, hasSolar: real.some(d => d.type === 'solar'), hasLoad: real.some(d => d.type !== 'solar' && d.powerW != null) };
+}
+const LINK_TAG = { ha: '<span class="tag ha">HA</span>', smartthings: '<span class="tag">SmartThings · leitura</span>', gancho: '<span class="tag">rotinas · leitura</span>' };
 function energyToday() {
   const prof = simulateDay(new Date(), { ipmaType: weather?.days?.[0]?.type ?? null });
   return { prof, now: nowSnapshot(prof) };
@@ -157,16 +167,17 @@ function renderOverview() {
   $('#ov-date').textContent = new Date().toLocaleDateString('pt-PT', { weekday: 'long', day: 'numeric', month: 'long' });
   const devs = Object.values(store.devices);
   const real = devs.filter(d => !d.planned);
-  const off = real.filter(d => d.offline);
+  const off = real.filter(d => d.offline && d.link);
   const on = real.filter(d => d.state && !d.offline && !READONLY.has(d.type));
   const ha = store.ha || status?.ha;
   const haPill = !ha?.configured ? '<span class="pill warn">por configurar</span>' : ha.connected ? '<span class="pill ok">ligado</span>' : '<span class="pill err">desligado</span>';
-  const { now } = energyToday();
+  const now = SIM ? energyToday().now : energyNow();
+  const c = store.climate;
   $('#ov-kpis').innerHTML = `
     <div class="kpi"><small>Dispositivos</small><b>${real.length}</b><div class="sub">${devs.length - real.length} planeados</div></div>
     <div class="kpi"><small>Ligados agora</small><b>${on.length}</b><div class="sub">${off.length} offline</div></div>
-    <div class="kpi"><small>Interior</small><b>${store.climate.indoorTemp?.toFixed(1) ?? '--'}°</b><div class="sub">alvo ${store.climate.targetTemp.toFixed(1)}° · ${store.climate.humidity}% HR</div></div>
-    <div class="kpi"><small>Solar / casa</small><b>${kw(now.solarW)}</b><div class="sub">consumo ${kw(now.loadW)} · simulado</div></div>
+    <div class="kpi"><small>Interior</small><b>${c.indoorTemp == null ? '—' : `${c.indoorTemp.toFixed(1)}°`}</b><div class="sub">${c.indoorTemp == null ? 'sem sensor' : `${c.humidity ?? '—'}% HR`}</div></div>
+    <div class="kpi"><small>Solar / casa</small><b>${SIM || now.hasSolar ? kw(now.solarW) : '—'}</b><div class="sub">${SIM ? `consumo ${kw(now.loadW)} · simulado` : now.hasLoad ? `medido ${kw(now.loadW)}` : 'sem medições'}</div></div>
     <div class="kpi"><small>Home Assistant</small><b style="font-size:1rem">${haPill}</b><div class="sub">${ha?.entities ?? 0} entidades · ${Object.keys(haCfg.local.map).length} ligadas</div></div>`;
   $('#ov-quick').innerHTML = quickKeys().map(k => {
     const d = store.devices[k];
@@ -174,11 +185,17 @@ function renderOverview() {
   }).join('') || '<p class="muted">Sem cartões. Escolhe-os em Dispositivos.</p>';
   const alerts = [];
   off.forEach(d => alerts.push(`<li><span class="pill warn">offline</span> ${esc(d.name)}<small>${esc(d.room || '')}</small></li>`));
+  const unlinked = real.filter(d => !d.link);
+  if (unlinked.length) alerts.push(`<li><span class="pill warn">sem ligação</span> ${unlinked.length} dispositivo${unlinked.length === 1 ? '' : 's'}: ${esc(unlinked.map(d => d.short || d.name).join(', '))}<small>ligar em Dispositivos / SmartThings</small></li>`);
   if (ha && ha.configured && !ha.connected) alerts.unshift(`<li><span class="pill err">HA</span> sem ligação: ${esc(ha.lastError || '')}</li>`);
   if (!ha?.configured) alerts.unshift('<li><span class="pill warn">HA</span> Home Assistant por configurar (ver separador)</li>');
   const unlocked = devs.find(d => d.type === 'lock' && !d.state && !d.offline && !d.planned);
   if (unlocked) alerts.unshift(`<li><span class="pill warn">porta</span> ${esc(unlocked.name)} destrancada</li>`);
   $('#ov-alerts').innerHTML = alerts.join('') || '<li class="muted">Tudo em ordem.</li>';
+  if (!SIM) {
+    $('#ov-energy').innerHTML = '<p class="muted">Sem dados de energia. Liga o inversor Fox-ESS e/ou um contador ao Home Assistant; <a href="?sim=1#overview">ver simulação</a>.</p>';
+    return;
+  }
   const t = energyToday().prof.totals;
   $('#ov-energy').innerHTML = `
     ${bar('Solar', t.solar, Math.max(t.solar, t.load), 'var(--lime)')}
@@ -212,15 +229,16 @@ function renderDevices() {
   const byFloor = {};
   rows.forEach(r => (byFloor[r[1].floor] ||= []).push(r));
   const imported = haCfg.local.imported || {};
-  let html = '<thead><tr><th>Dispositivo</th><th>Tipo</th><th>Estado</th><th>Controlo</th><th>Entidade Home Assistant</th><th>Planeado</th><th>Acesso rápido</th><th></th></tr></thead><tbody>';
+  let html = '<thead><tr><th>Dispositivo</th><th>Tipo</th><th>Ligação</th><th>Estado</th><th>Controlo</th><th>Entidade Home Assistant</th><th>Planeado</th><th>Acesso rápido</th><th></th></tr></thead><tbody>';
   ['1', '2', '3', 'roof'].filter(f => byFloor[f]).forEach(f => {
-    html += `<tr class="group"><td colspan="8">${FLOOR_PT[f]}</td></tr>`;
+    html += `<tr class="group"><td colspan="9">${FLOOR_PT[f]}</td></tr>`;
     byFloor[f].forEach(([k, d]) => {
       const ent = haCfg.local.map[k]?.entity || '';
       html += `<tr>
         <td class="name"><b>${esc(d.name)}</b><small>${esc(d.room || '')} · ${esc(k)}</small></td>
         <td>${TYPE_PT[d.type] || d.type}${imported[k] ? ' <span class="tag ha">HA</span>' : ''}</td>
-        <td class="state ${d.state && !d.offline && !d.planned ? 'on' : ''} ${d.offline ? 'off-line' : ''}">${esc(stateText(d))}</td>
+        <td>${d.planned ? '<span class="muted small">planeado</span>' : LINK_TAG[d.link] || '<span class="pill warn">sem ligação</span>'}</td>
+        <td class="state ${d.state && !d.offline && !d.planned && d.link ? 'on' : ''} ${d.offline || (!d.link && !d.planned) ? 'off-line' : ''}">${esc(stateText(d))}</td>
         <td>${ctlButton(k, d)}</td>
         <td><select data-map="${k}" ${!entities.length && !ent ? 'disabled title="Sem entidades: configura o Home Assistant"' : ''}>${entityOptions(ent, k)}</select></td>
         <td><button class="switch ${d.planned ? 'on' : ''}" data-planned="${k}" aria-label="Planeado"></button></td>
@@ -255,6 +273,15 @@ $('#dev-table').addEventListener('click', e => {
 
 // ---------------------------------------------------------------- energia (simulada)
 function renderEnergy() {
+  document.querySelectorAll('#v-energy .card, #v-energy .grid2').forEach(el => { el.hidden = !SIM; });
+  if (!SIM) {
+    const n = energyNow();
+    $('#en-kpis').innerHTML = `
+      <div class="kpi"><small>Solar agora</small><b>${n.hasSolar ? kw(n.solarW) : '—'}</b><div class="sub">${n.hasSolar ? 'medido' : 'sem inversor ligado'}</div></div>
+      <div class="kpi"><small>Consumo medido</small><b>${n.hasLoad ? kw(n.loadW) : '—'}</b><div class="sub">soma dos aparelhos com medição</div></div>
+      <div class="kpi" style="grid-column:span 2"><small>Histórico</small><b style="font-size:1rem">Sem dados</b><div class="sub">liga o Fox-ESS (Modbus) e um contador ao HA · <a href="?sim=1#energy">ver simulação</a></div></div>`;
+    return;
+  }
   const { prof, now } = energyToday();
   const t = prof.totals;
   $('#en-kpis').innerHTML = `
@@ -470,7 +497,6 @@ const SET_UI = [
   { k: 'cardEnergy', label: 'Cartão Energia Hoje', note: 'só no operador' },
   { k: 'cardClimate', label: 'Cartão Clima & Conforto' },
   { k: 'cardScenes', label: 'Cenas' },
-  { k: 'planned', label: 'Dispositivos planeados', note: 'só no operador' },
   { k: 'stOnly', label: 'Só o que está na SmartThings', note: 'teste: esconde planeados e o resto no tablet' },
   { k: 'weatherPill', label: 'Meteorologia na barra de topo' },
   { group: 'Simulação do tempo' },

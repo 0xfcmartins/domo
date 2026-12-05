@@ -23,8 +23,10 @@ const BASE_KEYS = new Set(Object.keys(store.devices));
 
 // Alterações feitas no /admin: ligação dispositivo ↔ entidade HA, dispositivos importados do HA e
 // ajustes (planeado, acesso rápido, nome, divisão). Ficam em config/local.json (fora do git).
-const LOCAL_PATH = path.join(__dirname, 'config', 'local.json');
-let local = { map: {}, imported: {}, overrides: {}, stmap: {} };
+// Ficheiros locais (fora do git): CONFIG_DIR permite testar com uma cópia sem mexer nos do servidor real
+const CONFIG_DIR = process.env.CONFIG_DIR ? path.resolve(process.env.CONFIG_DIR) : path.join(__dirname, 'config');
+const LOCAL_PATH = path.join(CONFIG_DIR, 'local.json');
+let local = { map: {}, imported: {}, overrides: {}, stmap: {}, hooks: {} };
 try { local = { ...local, ...JSON.parse(fs.readFileSync(LOCAL_PATH, 'utf-8')) }; } catch { /* ainda não há */ }
 function saveLocal() { fs.writeFileSync(LOCAL_PATH, JSON.stringify(local, null, 2) + '\n'); }
 const KEY_RE = /^[a-z0-9_]{1,40}$/;
@@ -65,6 +67,17 @@ function applyHook(key, value) {
   } else dev.state = HOOK_BOOL[value];
   return true;
 }
+// último valor recebido por gancho: fica em local.json e volta a aplicar-se ao arrancar
+function rememberHook(key, value) {
+  local.hooks = local.hooks || {};
+  local.hooks[key] = { value, at: new Date().toISOString(), phaseSince: store.devices[key]?.phaseSince };
+  try { saveLocal(); } catch (err) { console.error('[Ganchos] não foi possível guardar:', err.message); }
+}
+Object.entries(local.hooks || {}).forEach(([k, h]) => {
+  if (!store.devices[k]) return;
+  applyHook(k, h.value);
+  if (h.phaseSince) store.devices[k].phaseSince = h.phaseSince;
+});
 function tokenOk(given) {
   const a = Buffer.from(String(given));
   const b = Buffer.from(local.hookToken);
@@ -80,7 +93,7 @@ function logEvent(kind, msg) {
 
 // Definições do tablet, mudadas no operador (/operador) e aplicadas no tablet pelo SSE.
 // Ficam em config/settings.json (fora do git; no Docker, no volume ./config).
-const SETTINGS_PATH = path.join(__dirname, 'config', 'settings.json');
+const SETTINGS_PATH = path.join(CONFIG_DIR, 'settings.json');
 // Predefinições iguais às de public/js/app.js (SETTINGS_DEFAULT): o servidor manda sempre o conjunto
 // completo, para o tablet e o operador partirem dos mesmos valores
 const SETTINGS_DEFAULTS = {
@@ -153,7 +166,18 @@ let broadcastTimer = null;
 function broadcastSoon() {                      // vários eventos do HA seguidos → um só envio
   if (!broadcastTimer) broadcastTimer = setTimeout(() => { broadcastTimer = null; broadcastState(); }, 120);
 }
+// De onde vem cada dispositivo: 'ha' (estado e comandos), 'smartthings' (só leitura, sessão web),
+// 'gancho' (só leitura, rotinas) ou null = "sem ligação" (o dashboard não inventa estados)
+function refreshLinks() {
+  const st = new Set(stLinks().values());
+  Object.entries(store.devices).forEach(([k, d]) => {
+    if (d.planned) { d.link = null; d.readOnly = true; return; }
+    d.link = local.map[k]?.entity ? 'ha' : st.has(k) ? 'smartthings' : local.hooks?.[k] ? 'gancho' : null;
+    d.readOnly = d.link !== 'ha' || READONLY_TYPES.includes(d.type);
+  });
+}
 function broadcastState() {
+  refreshLinks();
   store.ha = ha.getStatus();                    // só o estado da ligação (o token nunca vai para aqui)
   store.st = stweb.getStatus();                 // idem: os cookies da SmartThings nunca saem do servidor
   const payload = `data: ${JSON.stringify(store)}\n\n`;
@@ -162,10 +186,6 @@ function broadcastState() {
   }
 }
 
-/**
- * Dispatcher local para hardware real na LAN (Raspberry Pi -> Shelly Gen4 / Samsung AC)
- * Descomenta os blocos fetch() quando definires os IPs estáticos em config/devices.json.
- */
 // Home Assistant: liga ao arrancar (se HA_URL/HA_TOKEN estiverem definidos) e mantém os estados
 const ha = new HomeAssistant({ url: process.env.HA_URL, token: process.env.HA_TOKEN });
 function devicesFor(entityId) {
@@ -202,7 +222,7 @@ ha.start();
 // SmartThings web (só leitura, uso pessoal): aparelhos que só existem na SmartThings. Liga-se a um
 // dispositivo do dashboard pelo nome igual (automático) ou pela escolha feita no /admin (local.stmap:
 // deviceId -> chave, '' = não ligar). O HA tem prioridade: um dispositivo com entidade HA ignora isto.
-const stweb = new SmartThingsWeb({ sessionPath: path.join(__dirname, 'config', 'st-profile', 'session.json') });
+const stweb = new SmartThingsWeb({ sessionPath: process.env.ST_SESSION || path.join(CONFIG_DIR, 'st-profile', 'session.json') });
 const norm = x => String(x || '').trim().toLowerCase();
 function stLinks() {
   const links = new Map();                         // deviceId -> chave
@@ -220,10 +240,9 @@ function applySt() {
   stLinks().forEach((key, id) => {
     const dev = store.devices[key];
     if (!dev || local.map[key]?.entity) return;
-    const upd = stToDevice(dev, stweb.devices.get(id));
+    const upd = { offline: false, ...stToDevice(dev, stweb.devices.get(id)) };
     if (local.overrides[key]?.offline === true) upd.offline = true;
     Object.assign(dev, upd);
-    dev.source = 'smartthings-web';
   });
 }
 stweb.on('update', () => { applySt(); broadcastSoon(); pushStToHa(); });
@@ -288,27 +307,8 @@ async function dispatchHardwareCommand(id, dev) {
     await ha.callService(...svc);
     return;
   }
-  if (dev.source === 'smartthings-web') throw new Error('este aparelho vem da SmartThings só em leitura — controla-o na app SmartThings');
-
-  try {
-    if (dev.driver === 'shelly-switch' && dev.ip) {
-      // Shelly Gen3/Gen4 RPC:
-      // await fetch(`http://${dev.ip}/rpc/Switch.Set?id=${dev.channel || 0}&on=${dev.state}`);
-    } else if (dev.driver === 'shelly-cover' && dev.ip) {
-      // Shelly 2PM Gen4 Cover RPC:
-      // const action = dev.state ? 'Cover.Open' : 'Cover.Close';
-      // await fetch(`http://${dev.ip}/rpc/${action}?id=${dev.channel || 0}`);
-    } else if (dev.driver === 'samsung-windfree' && dev.ip) {
-      // Bridge local OCF/DTLS ou REST wrapper para Samsung WindFree:
-      // await fetch(`http://localhost:8081/ac/${id}`, {
-      //   method: 'POST',
-      //   headers: { 'Content-Type': 'application/json' },
-      //   body: JSON.stringify({ power: dev.state, targetTemp: store.climate.targetTemp })
-      // });
-    }
-  } catch (err) {
-    console.error(`[HW Bridge Error] Falha ao comunicar com ${id}:`, err.message);
-  }
+  // sem HA não há caminho de comando (a SmartThings web e os ganchos são só leitura)
+  throw new Error('sem ligação de controlo (liga-o a uma entidade do Home Assistant no /admin)');
 }
 
 function readJsonBody(req) {
@@ -339,6 +339,7 @@ const server = http.createServer(async (req, res) => {
 
   // API: Estado completo
   if (req.method === 'GET' && url.pathname === '/api/state') {
+    refreshLinks();
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify(store));
   }
@@ -350,6 +351,7 @@ const server = http.createServer(async (req, res) => {
       'Cache-Control': 'no-cache',
       'Connection': 'keep-alive'
     });
+    refreshLinks();
     res.write(`data: ${JSON.stringify(store)}\n\n`);
     sseClients.add(res);
     req.on('close', () => sseClients.delete(res));
@@ -368,13 +370,17 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(409, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: 'Dispositivo sem controlo (planeado, offline ou só leitura)' }));
     }
+    if (!local.map[id]?.entity) {                 // só o HA executa comandos; o resto é só leitura
+      refreshLinks();
+      const why = dev.link === 'smartthings' ? 'vem da SmartThings só em leitura — usa a app SmartThings'
+        : dev.link === 'gancho' ? 'só recebe o estado pelas rotinas SmartThings — usa a app'
+        : 'ainda sem ligação — liga-o a uma entidade do Home Assistant no /admin';
+      res.writeHead(409, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'Sem controlo', detail: `${dev.name}: ${why}` }));
+    }
     const body = await readJsonBody(req);
     const prev = { state: dev.state, powerW: dev.powerW };
     dev.state = typeof body.state === 'boolean' ? body.state : !dev.state;
-    if (!local.map[id]?.entity) {                 // sem HA: valores de demonstração
-      if (dev.type === 'light') dev.powerW = dev.state ? (dev.powerW || 24) : 0;
-      if (dev.type === 'ac') dev.powerW = dev.state ? 580 : 0;
-    }
     try {
       await dispatchHardwareCommand(id, dev);
     } catch (err) {
@@ -414,6 +420,7 @@ const server = http.createServer(async (req, res) => {
     if (!store.devices[key]) return reply(404, 'dispositivo desconhecido');
     const v = String(value).toLowerCase();
     if (!applyHook(key, v)) return reply(400, `valor inválido; aceites: ${hookValues(store.devices[key]).join(', ')}`);
+    rememberHook(key, v);
     logEvent('hook', `${key} → ${v}`);
     broadcastSoon();
     return reply(200, 'ok');

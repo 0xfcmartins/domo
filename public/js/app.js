@@ -8,45 +8,12 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildHouseScene } from './house-builder.js';
 import { simulateDay, nowSnapshot, history, STEPS, TARIFF_BUY } from './energy.js';
 
-// Estado local inicial (sincronizado automaticamente com /api/state se server.js estiver ativo)
+// Estado inicial vazio: tudo vem do servidor (/api/state + SSE). Sem servidor, o tablet mostra
+// "a ligar ao servidor…" em vez de dados de exemplo.
 let state = {
-  climate: { targetTemp: 22.5, indoorTemp: 22.0, humidity: 48 },
-  energy: { todayKwh: 12.4, solarKw: 3.45, baseLoadW: 240 },
-  // Dispositivos reais do SmartThings (salas como na app) + "planeados" (ainda não instalados:
-  // só visuais, sem controlo). O servidor (/api/state) substitui isto quando está ligado.
-  devices: {
-    portao_garagem:  { name: 'Portão da Garagem',         room: 'Garagem',        floor: '1',    type: 'blind',   state: false, powerW: 0, quick: true, hold: true },
-    wallbox_eqe:     { name: 'Wallbox Carregador EQE',    room: 'Garagem',        floor: '1',    type: 'charger', state: true,  powerW: 2070, quick: true },
-    camara_entrada:  { name: 'Câmara de Entrada',         room: 'Jardim',         floor: '1',    type: 'camera',  state: false, powerW: 0 },
-    porta_entrada:   { name: 'Porta de Entrada',          room: 'Sala de Entrada', floor: '1',   type: 'lock',    state: true,  powerW: 0, quick: true, hold: true },
-    bomba_calor_aqs: { name: 'Bomba Calor AQS Ecoforest', room: 'Lavandaria',     floor: '2',    type: 'heater',  state: true,  powerW: 0, tempC: 53.5, quick: true },
-    camara_petcare:  { name: 'Câmara Pet Care',           room: 'Lavandaria',     floor: '2',    type: 'camera',  state: false, powerW: 0 },
-    petkit:          { name: 'Petkit Pura Max 2',         room: 'Lavandaria',     floor: '2',    type: 'switch',  state: true,  powerW: 0 },
-    maquina_roupa:   { name: 'Máquina de Lavar Bespoke AI', short: 'Lavar', room: 'Lavandaria', floor: '2', type: 'laundry', state: false, phase: 'idle', powerW: 0 },
-    maquina_secar:   { name: 'Máquina de Secar Samsung', short: 'Secar', room: 'Lavandaria', floor: '2',    type: 'laundry', state: false, phase: 'idle', powerW: 0 },
-    cortina_sala:    { name: 'Living Room Curtain',       room: 'Sala / Cozinha', floor: '2',    type: 'curtain', state: true,  powerW: 0, offline: true },
-    roborock:        { name: 'Roborock Qrevo ProX',       room: 'Sala / Cozinha', floor: '2',    type: 'vacuum',  state: false, powerW: 0, offline: true },
-    smart_hub:       { name: 'Smart Home Hub',            room: 'Sala / Cozinha', floor: '2',    type: 'hub',     state: false, powerW: 0, offline: true },
-    cortina_suite:   { name: 'Suite Curtain',             room: 'Suite',          floor: '3',    type: 'curtain', state: true,  powerW: 0, offline: true },
-    led_painel_tv:   { name: 'Ambient Light TV',          room: 'Suite',          floor: '3',    type: 'light',   state: false, powerW: 0, offline: true },
-    solar_fv:        { name: 'Solar Fotovoltaico',        room: 'Telhado',        floor: 'roof', type: 'solar',   state: true,  powerW: 0, genW: 5005 },
-
-    luz_sala_rc:    { name: 'Luz Sala Comum',    floor: '1', type: 'light', state: true,  powerW: 28, planned: true },
-    luz_wc_rc:      { name: 'Luz WC R/C',        floor: '1', type: 'light', state: true,  powerW: 14, planned: true },
-    estore_rc:      { name: 'Estore R/C 3,20m',  floor: '1', type: 'blind', state: true,  powerW: 0,  planned: true },
-    luz_lavandaria: { name: 'Luz Lavandaria',    floor: '2', type: 'light', state: true,  powerW: 16, planned: true },
-    sanca_sala:     { name: 'Sanca LED Sala',    floor: '2', type: 'light', state: true,  powerW: 36, planned: true },
-    candeeiro_ilha: { name: 'Candeeiro Ilha',    floor: '2', type: 'light', state: true,  powerW: 42, planned: true },
-    estore_sala:    { name: 'Estores Sala (2)',  floor: '2', type: 'blind', state: true,  powerW: 0,  planned: true },
-    estore_cozinha: { name: 'Estore Cozinha',    floor: '2', type: 'blind', state: true,  powerW: 0,  planned: true },
-    estore_lavandaria: { name: 'Estore Lavandaria', floor: '2', type: 'blind', state: true, powerW: 0, planned: true },
-    ac_sala:        { name: 'AC WindFree Sala',  floor: '2', type: 'ac',    state: false, powerW: 0,  planned: true },
-    luz_suite:      { name: 'Teto Suíte',        floor: '3', type: 'light', state: false, powerW: 0,  planned: true },
-    estore_suite:   { name: 'Estores Suíte (2)', floor: '3', type: 'blind', state: true,  powerW: 0,  planned: true },
-    estore_q1:      { name: 'Estore Quarto Esq', floor: '3', type: 'blind', state: true,  powerW: 0,  planned: true },
-    estore_q2:      { name: 'Estore Quarto Dir', floor: '3', type: 'blind', state: true,  powerW: 0,  planned: true },
-    ac_suite:       { name: 'AC WindFree Suíte', floor: '3', type: 'ac',    state: false, powerW: 0,  planned: true }
-  }
+  climate: { targetTemp: 22.5, indoorTemp: null, humidity: null },
+  energy: { todayKwh: null, solarKw: null },
+  devices: {}
 };
 
 let activeFloor = '1';
@@ -61,6 +28,9 @@ const scene = new THREE.Scene();
 // Perfil de qualidade: tablets/ecrãs táteis usam definições mais leves (?quality=high|low força)
 // ---------------------------------------------------------------------------
 const qs = new URLSearchParams(window.location.search);
+// ?demo=1 liga/desliga tudo para testar animações; ?sim=1 mostra a energia simulada (sem inversor)
+var DEMO = qs.get('demo') === '1';
+var ENERGY_SIM = DEMO || qs.get('sim') === '1';
 // Tablet de parede (/): só controlo rápido. Operador no PC local (/operador): energia, animais, definições.
 const OPERATOR = document.documentElement.classList.contains('op');
 const isTouch = window.matchMedia('(pointer: coarse)').matches;
@@ -364,10 +334,10 @@ async function syncBackend() {
 
 const READONLY = new Set(['camera', 'hub', 'solar', 'laundry']);
 
-// Teste "só SmartThings": fica só com os aparelhos que o servidor leu da SmartThings web
+// O que chega do servidor: os planeados ficam só no /admin; teste "só SmartThings" deixa só esses
 function onlyFromSmartThings(st) {
-  if (!settings?.stOnly || !st?.devices) return;
-  st.devices = Object.fromEntries(Object.entries(st.devices).filter(([, d]) => d.source === 'smartthings-web'));
+  if (!st?.devices) return;
+  st.devices = Object.fromEntries(Object.entries(st.devices).filter(([, d]) => !d.planned && (!settings?.stOnly || d.link === 'smartthings')));
 }
 
 // Máquina da roupa: fica na app SmartThings (onde está a IA); o dashboard mostra a fase (rotinas da app
@@ -398,12 +368,12 @@ function laundryNotices(prev, next) {
     }
   });
 }
-function canControl(dev) { return dev && !dev.offline && !dev.planned && !READONLY.has(dev.type); }
+function canControl(dev) { return !!dev && !dev.offline && !dev.planned && !READONLY.has(dev.type) && (DEMO || dev.readOnly === false); }
 
 function setDeviceState(dev, on) {
   dev.state = on;
-  if (dev.type === 'light') dev.powerW = on ? 24 : 0;
-  if (dev.type === 'ac') dev.powerW = on ? 580 : 0;
+  if (DEMO && dev.type === 'light') dev.powerW = on ? 24 : 0;   // só no ?demo=1
+  if (DEMO && dev.type === 'ac') dev.powerW = on ? 580 : 0;
 }
 // Muda já no ecrã e confirma com o servidor. Resolve true (aceite), false (sem controlo, recusado ou
 // sem resposta: o ecrã volta atrás) ou 'local' (sem servidor, só demonstração)
@@ -411,6 +381,7 @@ function toggleDevice(key) {
   const dev = state.devices[key];
   if (!canControl(dev)) return Promise.resolve(false);
   const want = !dev.state;
+  if (!backendOnline && !DEMO) return Promise.resolve(false);   // sem servidor não se finge o comando
   setDeviceState(dev, want);
   updateAll();
   if (!backendOnline) return Promise.resolve('local');
@@ -498,24 +469,27 @@ window.runScene = (sceneName) => {
     setTimeout(() => btn.classList.remove('ran'), 1600);
   }
 };
+// liga/desliga só o que existe e se pode controlar (os planeados não chegam ao tablet)
+function sceneSet(k, want) {
+  const d = state.devices[k];
+  if (canControl(d) && !!d.state !== want) toggleDevice(k);
+}
 function sceneActions(sceneName) {
   if (sceneName === 'em_casa') {
     selectFloor('all');
-    SCENE_DEVICES.em_casa.forEach(k => {
-      if (state.devices[k] && !state.devices[k].state) toggleDevice(k);
-    });
+    SCENE_DEVICES.em_casa.forEach(k => sceneSet(k, true));
   } else if (sceneName === 'cinema_suite') {
     selectFloor('3');
-    if (state.devices.estore_suite.state) toggleDevice('estore_suite');
-    if (state.devices.luz_suite.state) toggleDevice('luz_suite');
-    if (!state.devices.led_painel_tv.state) toggleDevice('led_painel_tv');
-    if (!state.devices.ac_suite.state) toggleDevice('ac_suite');
+    sceneSet('estore_suite', false);
+    sceneSet('luz_suite', false);
+    sceneSet('led_painel_tv', true);
+    sceneSet('ac_suite', true);
     focusPoint('3', [-0.4, 0.6, 5.0], [-1.5, 6.5, 7.5]);
   } else if (sceneName === 'sala') {
     focusPoint('2', [0.9, 0.6, 4.6], [-4.0, 6.0, 7.5]);
-    if (!state.devices.sanca_sala.state) toggleDevice('sanca_sala');
-    if (!state.devices.candeeiro_ilha.state) toggleDevice('candeeiro_ilha');
-    if (!state.devices.estore_sala.state) toggleDevice('estore_sala');
+    sceneSet('sanca_sala', true);
+    sceneSet('candeeiro_ilha', true);
+    sceneSet('estore_sala', true);
   }
 }
 
@@ -893,14 +867,16 @@ function deviceIcon(key, d) {
   return ICONS[d.type] || 'i-bulb';
 }
 const kw = w => `${(w / 1000).toFixed(2).replace('.', ',')} kW`;
+const tempTxt = (v, unit) => (v == null ? '—' : `${Number(v).toFixed(1)}${unit}`);
 function deviceMeta(d) {
+  if (!d.link && !DEMO) return 'Sem ligação';
   if (d.offline) return 'Offline';
   switch (d.type) {
     case 'blind': return d.state ? 'Aberto' : 'Fechado';
     case 'charger': return d.state ? `A carregar · ${kw(d.powerW)}` : 'Parado';
     case 'camera': return d.state ? 'Movimento detetado' : 'Nenhum movimento';
     case 'lock': return d.state ? 'Trancada' : 'Destrancada';
-    case 'heater': return `${(d.tempC ?? 0).toFixed(1).replace('.', ',')} °C · ${d.state ? 'Ligada' : 'Desligada'}`;
+    case 'heater': return `${d.tempC == null ? '' : `${d.tempC.toFixed(1).replace('.', ',')} °C · `}${d.state ? 'Ligada' : 'Desligada'}`;
     case 'curtain': return d.state ? 'Aberta' : 'Fechada';
     case 'vacuum': return d.state ? 'A aspirar' : 'Na base';
     case 'hub': return 'Online';
@@ -908,7 +884,7 @@ function deviceMeta(d) {
     case 'switch': return d.state ? 'Ligado' : 'Desligado';
     case 'tv': return d.state ? (d.media ? `Ligada · ${d.media}` : 'Ligada') : 'Desligada';
     case 'laundry': return laundryText(d);
-    default: return d.state ? `${d.powerW} W` : 'Desligado';
+    default: return d.state ? (d.powerW ? `${d.powerW} W` : 'Ligado') : 'Desligado';
   }
 }
 // Os cartões são criados quando muda o piso ou o conjunto de dispositivos e depois só atualizados no
@@ -936,6 +912,7 @@ function deviceTile(key, d) {
   let top = '';
   let bottom = '';
   if (d.planned) top = '<span class="dev-badge">Planeado</span>';
+  else if (!d.link && !DEMO) top = '<span class="dev-badge warn">Sem ligação</span>';
   else if (d.offline) top = '<span class="dev-badge warn">Offline</span>';
   else if (TOGGLE_TYPES.has(d.type) && ctl) top = '<button class="toggle ctl-toggle" aria-label="Ligar/desligar"></button>';
   else if (d.type === 'camera') bottom = '<button class="ctl-pill" data-act="view"><svg><use href="#i-cam"/></svg>Ver</button>';
@@ -944,6 +921,8 @@ function deviceTile(key, d) {
   else if (CTL_LABEL[d.type] && ctl) {
     bottom = `<button class="ctl-pill${d.hold ? ' hold' : ''}" data-act="main">${d.hold ? '<svg class="ctl-ring" viewBox="0 0 64 64"><circle cx="32" cy="32" r="29" pathLength="100"/></svg>' : ''}<span class="ctl-txt"></span></button>`;
   } else if (READONLY.has(d.type)) top = '<span class="dev-badge ok">Sensor</span>';
+  else if (d.readOnly && d.link === 'smartthings') top = '<span class="dev-badge" title="Só leitura: controla na app SmartThings">SmartThings</span>';
+  else if (d.readOnly && d.link === 'gancho') top = '<span class="dev-badge" title="Só leitura: estado pelas rotinas SmartThings">Rotinas</span>';
   tile.innerHTML = `
     <div class="dev-top">
       <span class="dev-ic"><svg><use href="#${deviceIcon(key, d)}"/></svg></span>
@@ -1033,7 +1012,7 @@ function toggleQuick(key) {
   updateAll();
   toast(`${d.short || d.name}: ${had ? 'retirado do' : 'adicionado ao'} acesso rápido`, 'i-pin');
 }
-const tileSig = list => list.map(([k, d]) => `${k}:${d.type}${d.planned ? 1 : 0}${d.offline ? 1 : 0}${d.hold ? 1 : 0}`).join(',');
+const tileSig = list => list.map(([k, d]) => `${k}:${d.type}${d.planned ? 1 : 0}${d.offline ? 1 : 0}${d.hold ? 1 : 0}${d.link || '-'}${d.readOnly ? 1 : 0}`).join(',');
 
 // Aviso curto de confirmação (cenas, porta, portão)
 let toastTimer = 0;
@@ -1094,12 +1073,13 @@ const QUICK_DONE = {
   heater: d => [`Água quente: pedido para ${d.state ? 'ligar' : 'desligar'} enviado`, 'i-heat']
 };
 function quickMeta(d) {
+  if (!d.link && !DEMO) return 'Sem ligação';
   if (d.offline) return 'Offline';
   switch (d.type) {
     case 'lock': return d.state ? 'Trancada' : 'Destrancada';
     case 'blind': return d.state ? 'Aberto' : 'Fechado';
     case 'charger': return d.state ? kw(d.powerW) : 'Parado';
-    case 'heater': return `${(d.tempC ?? 0).toFixed(0)} °C`;
+    case 'heater': return d.tempC == null ? (d.state ? 'Ligada' : 'Desligada') : `${d.tempC.toFixed(0)} °C`;
     case 'laundry': return LAUNDRY_TXT[d.phase] || (d.state ? LAUNDRY_TXT.running : LAUNDRY_TXT.idle);
     default: return deviceMeta(d);
   }
@@ -1125,12 +1105,12 @@ function renderQuick() {
     grid.innerHTML = '';
     list.forEach(([key, d], i) => {
       const b = document.createElement('button');
-      b.className = `quick t-${d.type}${d.hold ? ' hold' : ''}`;
+      b.className = `quick t-${d.type}${d.hold && canControl(d) ? ' hold' : ''}`;
       b.dataset.key = key;
       b.style.setProperty('--i', i);
       b.innerHTML = `
         <span class="quick-ic">
-          ${d.hold ? '<svg class="quick-ring" viewBox="0 0 64 64"><circle cx="32" cy="32" r="29" pathLength="100"/></svg>' : ''}
+          ${d.hold && canControl(d) ? '<svg class="quick-ring" viewBox="0 0 64 64"><circle cx="32" cy="32" r="29" pathLength="100"/></svg>' : ''}
           <svg class="quick-glyph"><use href="#${d.type === 'lock' ? 'i-lock' : deviceIcon(key, d)}"/></svg>
         </span>
         <span class="quick-name">${d.short || QUICK_NAME[d.type] || d.name}</span>
@@ -1154,12 +1134,12 @@ function renderQuick() {
 }
 
 // Perfil horário (24 valores kWh). Usa state.energy.history quando o servidor o fornecer.
-const SAMPLE_PROFILE = [0.25, 0.2, 0.18, 0.18, 0.2, 0.3, 0.55, 0.7, 0.45, 0.35, 0.3, 0.4, 0.62, 0.5, 0.35, 0.3, 0.4, 0.6, 0.85, 0.95, 0.8, 0.6, 0.45, 0.3];
 function drawEnergyChart() {
   const svg = document.getElementById('energy-chart');
   const hist = Array.isArray(state.energy?.history) && state.energy.history.length === 24 ? state.energy.history : null;
-  const data = hist || SAMPLE_PROFILE;
-  document.getElementById('energy-note').textContent = hist ? (state.energy.simulated ? 'consumo por hora · simulado' : '') : 'perfil de exemplo';
+  document.getElementById('energy-note').textContent = hist ? (state.energy.simulated ? 'consumo por hora · simulado' : '') : 'sem dados · liga o inversor/contador ao HA';
+  if (!hist) { svg.innerHTML = ''; return; }
+  const data = hist;
   // Agrega em 8 blocos de 3 h → degraus
   const blocks = [];
   for (let i = 0; i < 24; i += 3) blocks.push(data[i] + data[i + 1] + data[i + 2]);
@@ -1196,8 +1176,8 @@ function updateAll() {
   document.getElementById('target-temp').textContent = c.targetTemp.toFixed(1);
 
   ['luz_sala_rc', 'luz_wc_rc', 'luz_lavandaria', 'candeeiro_ilha', 'sanca_sala', 'led_painel_tv', 'luz_suite'].forEach(k => {
-    if (!state.devices[k] || !sceneObjects[k] || !sceneObjects[k].light) return;
-    const on = state.devices[k].state;
+    if (!sceneObjects[k] || !sceneObjects[k].light) return;
+    const on = !!state.devices[k]?.state && !state.devices[k]?.offline;   // sem dispositivo (planeado) = apagada
     const o = sceneObjects[k];
     o.wantIntensity = on ? o.baseIntensity * (1 + 0.8 * nightFactor) : 0;
     // modo leve + vista "Casa": sem luzes pontuais (o brilho fica a cargo do emissivo + auréolas)
@@ -1240,18 +1220,18 @@ function updateAll() {
   const arcFill = document.getElementById('arc-fill');
   arcFill.style.strokeDasharray = `${seg} 100`;
   arcFill.style.strokeDashoffset = `${-start}`;
-  document.getElementById('ring-fill').style.strokeDasharray = `${THREE.MathUtils.clamp((c.indoorTemp - 10) / 20 * 100, 2, 100)} 100`;
-  document.getElementById('indoor-temp').textContent = `${(c.indoorTemp ?? 22).toFixed(1)}°`;
+  document.getElementById('ring-fill').style.strokeDasharray = `${c.indoorTemp == null ? 0 : THREE.MathUtils.clamp((c.indoorTemp - 10) / 20 * 100, 2, 100)} 100`;
+  document.getElementById('indoor-temp').textContent = tempTxt(c.indoorTemp, '°');
   document.getElementById('ring-target').textContent = Object.values(state.devices).some(d => d.type === 'ac' && !d.planned)
     ? `Alvo ${c.targetTemp.toFixed(1)} °C` : 'Interior';
-  document.getElementById('humidity').textContent = `${c.humidity}% HR`;
-  document.getElementById('chip-temp').textContent = `${(c.indoorTemp ?? 22).toFixed(1)} °C`;
-  document.getElementById('chip-hum').textContent = `${c.humidity}%`;
+  document.getElementById('humidity').textContent = c.humidity == null ? 'sem sensor' : `${c.humidity}% HR`;
+  document.getElementById('chip-temp').textContent = tempTxt(c.indoorTemp, ' °C');
+  document.getElementById('chip-hum').textContent = c.humidity == null ? '—' : `${c.humidity}%`;
   document.querySelectorAll('#climate-modes button').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
 
   // Energia
   const e = state.energy;
-  document.getElementById('energy-kwh').textContent = (e.todayKwh ?? 0).toFixed(1);
+  document.getElementById('energy-kwh').textContent = e.todayKwh == null ? '—' : e.todayKwh.toFixed(1);
   document.getElementById('solar-kw').textContent = kw((e.solarKw ?? 0) * 1000);
   if (OPERATOR) drawEnergyChart();
 
@@ -1264,13 +1244,12 @@ function updateAll() {
     e.simulated = true;
   }
   if (solar) e.solarKw = (solar.genW ?? 0) / 1000;
-  let loadW = e.baseLoadW || 240;
-  devs.forEach(([, d]) => { if (!d.planned) loadW += d.powerW || 0; });
+  let loadW = 0;                                     // soma do que os dispositivos medem (sem base inventada)
+  devs.forEach(([, d]) => { if (!d.planned && !d.offline) loadW += d.powerW || 0; });
   if (energySim) loadW = Math.round(energySim.snap.loadW);
   const onFloor = ([, d]) => activeFloor === 'all' || d.floor === activeFloor;
   const real = devs.filter(([, d]) => !d.planned).filter(onFloor);
-  // planeados (ainda sem controlo) só no operador: o tablet mostra o que se pode usar
-  const planned = !OPERATOR || (typeof settings !== 'undefined' && !settings.planned) ? [] : devs.filter(([, d]) => d.planned).filter(onFloor);
+  const planned = [];                                // planeados: só no /admin
   const shown = real.length;
   const onCount = real.filter(([, d]) => d.state && !d.offline && !READONLY.has(d.type)).length;
   const sig = `${activeFloor}|${tileSig(real)}|${tileSig(planned)}`;
@@ -1320,9 +1299,9 @@ function updateAll() {
 const LABELS = [
   { id: 'solar', key: 'solar_fv', floors: ['all'], icon: 'i-sun', dy: 0.2, text: d => `<b>Solar</b><span>${kw(d.genW ?? 0)}</span>`, on: d => (d.genW ?? 0) > 0 },
   { id: 'portao', key: 'portao_garagem', floors: ['all', '1'], icon: 'i-car', text: d => `<b>Portão</b><span>${d.state ? 'Aberto' : 'Fechado'}</span>` },
-  { id: 'wallbox', key: 'wallbox_eqe', floors: ['1'], icon: 'i-plug', text: d => `<b>Wallbox</b><span>${d.state ? kw(d.powerW) : 'Parado'}</span>` },
+  { id: 'wallbox', key: 'wallbox_eqe', floors: ['1'], icon: 'i-plug', text: d => `<b>Wallbox</b><span>${d.state ? kw(d.powerW || 0) : 'Parado'}</span>` },
   { id: 'porta', key: 'porta_entrada', floors: ['all', '1'], icon: 'i-lock', text: d => `<b>Porta</b><span>${d.state ? 'Trancada' : 'Destrancada'}</span>`, on: d => d.state },
-  { id: 'aqs', key: 'bomba_calor_aqs', floors: ['2'], icon: 'i-heat', text: d => `<b>AQS</b><span>${(d.tempC ?? 0).toFixed(1).replace('.', ',')} °C</span>` },
+  { id: 'aqs', key: 'bomba_calor_aqs', floors: ['2'], icon: 'i-heat', text: d => `<b>AQS</b><span>${d.tempC == null ? '—' : `${d.tempC.toFixed(1).replace('.', ',')} °C`}</span>` },
   { id: 'sala', key: 'cortina_sala', floors: ['all', '2'], icon: 'i-sofa', text: () => `<b>Sala</b><span>${state.climate.indoorTemp?.toFixed(1) ?? '--'}°</span>` },
   { id: 'suite', key: 'cortina_suite', floors: ['3'], icon: 'i-curtain', text: d => `<b>Suíte</b><span>${d.offline ? 'cortina offline' : d.state ? 'cortina aberta' : 'cortina fechada'}</span>` }
 ];
@@ -1354,7 +1333,13 @@ function updateLabelContent() {
   LABELS.forEach(L => {
     if (L.pet) { L.textEl.innerHTML = L.text(); return; }
     const d = L.key ? state.devices[L.key] : null;
-    if (L.key && !d) return;
+    L.missing = !!L.key && !d;                       // dispositivo que o tablet não tem (planeado/filtrado)
+    if (L.missing) { L.el.style.display = 'none'; return; }
+    if (!d.link && !DEMO) {                          // sem ligação: não inventa o estado
+      L.textEl.innerHTML = L.text(d).replace(/<span>.*<\/span>/, '<span>sem ligação</span>');
+      L.el.classList.remove('on');
+      return;
+    }
     L.textEl.innerHTML = L.text(d);
     L.el.classList.toggle('on', L.on ? !!L.on(d) : !!d.state && !d.offline);
   });
@@ -1365,7 +1350,7 @@ function updateLabelPositions() {
   const w = window.innerWidth;
   const h = window.innerHeight;
   LABELS.forEach(L => {
-    let visible = L.floors.includes(activeFloor);
+    let visible = L.floors.includes(activeFloor) && !L.missing;
     if (visible) {
       if (L.key) {
         const obj = sceneObjects[L.key];
@@ -1814,12 +1799,12 @@ function updateAmbientText() {
   document.getElementById('amb-time').textContent = now.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
   document.getElementById('amb-date').textContent = now.toLocaleDateString('pt-PT', { weekday: 'long', day: 'numeric', month: 'long' });
   const c = state.climate;
-  document.getElementById('amb-info').textContent = `${(c.indoorTemp ?? 22).toFixed(1)}° interior · ${c.humidity}% HR`;
+  document.getElementById('amb-info').textContent = c.indoorTemp == null ? '' : `${tempTxt(c.indoorTemp, '°')} interior${c.humidity == null ? '' : ` · ${c.humidity}% HR`}`;
   // Widget energia
   const e = state.energy;
-  const loadW = Object.values(state.devices).reduce((a, d) => a + (d.planned ? 0 : d.powerW || 0), e.baseLoadW || 240);
+  const loadW = Object.values(state.devices).reduce((a, d) => a + (d.planned || d.offline ? 0 : d.powerW || 0), 0);
   const solarW = (e.solarKw ?? 0) * 1000;
-  document.getElementById('w-en-kwh').textContent = (e.todayKwh ?? 0).toFixed(1);
+  document.getElementById('w-en-kwh').textContent = e.todayKwh == null ? '—' : e.todayKwh.toFixed(1);
   document.getElementById('w-en-solar').textContent = `${(solarW / 1000).toFixed(2)} kW`;
   document.getElementById('w-en-load').textContent = `${(loadW / 1000).toFixed(2)} kW`;
   const cover = loadW > 0 ? Math.min(100, Math.round(solarW / loadW * 100)) : 0;
@@ -1827,11 +1812,12 @@ function updateAmbientText() {
   document.getElementById('w-en-note').textContent = solarW >= loadW ? `Solar cobre o consumo · excedente ${((solarW - loadW) / 1000).toFixed(2)} kW` : `Solar cobre ${cover}% do consumo`;
   // Widget casa
   const D = state.devices;
-  document.getElementById('w-h-door').textContent = D.porta_entrada ? (D.porta_entrada.state ? 'Trancada' : 'Destrancada') : '—';
-  document.getElementById('w-h-gate').textContent = D.portao_garagem?.state ? 'Aberto' : 'Fechado';
-  document.getElementById('w-h-ev').textContent = D.wallbox_eqe ? (D.wallbox_eqe.state ? kw(D.wallbox_eqe.powerW) : 'Parado') : '—';
-  document.getElementById('w-h-aqs').textContent = D.bomba_calor_aqs ? `${(D.bomba_calor_aqs.tempC ?? 0).toFixed(1).replace('.', ',')} °C` : '—';
-  document.getElementById('w-home-temp').textContent = `${(c.indoorTemp ?? 22).toFixed(1)}°`;
+  const live = d => d && d.link && !d.offline;        // só mostra estados que vêm de uma ligação real
+  document.getElementById('w-h-door').textContent = live(D.porta_entrada) ? (D.porta_entrada.state ? 'Trancada' : 'Destrancada') : '—';
+  document.getElementById('w-h-gate').textContent = live(D.portao_garagem) ? (D.portao_garagem.state ? 'Aberto' : 'Fechado') : '—';
+  document.getElementById('w-h-ev').textContent = live(D.wallbox_eqe) ? (D.wallbox_eqe.state ? kw(D.wallbox_eqe.powerW || 0) : 'Parado') : '—';
+  document.getElementById('w-h-aqs').textContent = live(D.bomba_calor_aqs) && D.bomba_calor_aqs.tempC != null ? `${D.bomba_calor_aqs.tempC.toFixed(1).replace('.', ',')} °C` : '—';
+  document.getElementById('w-home-temp').textContent = tempTxt(c.indoorTemp, '°');
 }
 function enterAmbient() {
   if (ambient) return;
@@ -2058,6 +2044,7 @@ function renderTip(snap, t) {
 }
 
 function renderEnergyView() {
+  document.getElementById('energy-view').classList.toggle('no-data', !energySim);
   if (!energySim) return;
   const t = soFar(energySim.profile, energySim.snap.idx);
   renderFlow(energySim.snap);
@@ -2084,8 +2071,10 @@ document.querySelectorAll('#ev-range button').forEach(b => b.addEventListener('c
   document.querySelectorAll('#ev-range button').forEach(x => x.classList.toggle('active', x === b));
   renderChart();
 }));
-refreshEnergySim();
-setInterval(refreshEnergySim, 60 * 1000);
+if (ENERGY_SIM) {
+  refreshEnergySim();
+  setInterval(refreshEnergySim, 60 * 1000);
+}
 
 // ---------------------------------------------------------------------------
 // ANIMAIS (simulado até haver Frigate/câmaras Tapo e Petkit ligados ao Home Assistant)
@@ -2390,7 +2379,6 @@ function updateDeviceFx(dt) {
 
 // ?demo=1: modo de teste — liga/desliga todos os dispositivos a cada 8 s, só neste ecrã
 // (inclui planeados e offline; nada é enviado ao servidor)
-var DEMO = qs.get('demo') === '1';
 var demoOn = true;
 function demoApply() {
   Object.values(state.devices).forEach(d => {
@@ -2658,7 +2646,6 @@ const SETTINGS_UI = [
   { k: 'cardEnergy', label: 'Cartão Energia Hoje', note: 'só no operador' },
   { k: 'cardClimate', label: 'Cartão Clima & Conforto' },
   { k: 'cardScenes', label: 'Cenas' },
-  { k: 'planned', label: 'Dispositivos planeados', note: 'só no operador' },
   { k: 'stOnly', label: 'Só o que está na SmartThings', note: 'teste' },
   { k: 'weatherPill', label: 'Meteorologia na barra de topo' },
   { group: 'Simulação do tempo' },

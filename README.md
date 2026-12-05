@@ -19,10 +19,10 @@ A mesma página serve duas versões:
 
 - **`/` (tablet de parede):** controlo rápido. Acesso rápido (porta, portão, carro, água quente),
   dispositivos do piso, clima e cenas; a energia aparece só como resumo de leitura no topo.
-- **`/operador` (PC):** energia completa, animais, dispositivos planeados e definições.
+- **`/operador` (PC):** energia, animais e definições (os planeados estão no `/admin`).
 - **`/admin` (PC, sem 3D):** painel de controlo da casa: visão geral, todos os dispositivos (controlo,
   planeado, acesso rápido), **ligação ao Home Assistant** (ligar entidades a dispositivos do 3D ou
-  importar entidades novas), energia e animais (simulados), definições do tablet e registo de eventos.
+  importar entidades novas), SmartThings, energia (medições reais; `?sim=1` simula), animais, definições e registo.
 
 As definições do tablet mudam-se no operador e chegam ao tablet pelo SSE. No tablet não há botão:
 abrem com um toque longo de 2 s no relógio.
@@ -60,6 +60,8 @@ Aeotec, um URL local deste servidor (`/api/hook/<token>/<chave>/<valor>`). O `/a
 tem os URLs prontos e um botão para testar. O token fica em `config/local.json` (gerado no 1.º arranque).
 A máquina mostra a fase (a lavar / a secar / pronta + hora) e o cartão abre a app SmartThings no Android
 (ou my.smartthings.com no PC). Uma tomada com medição ligada ao HA também serve para "a trabalhar / pronta".
+
+Testes sem mexer na configuração do servidor real: `CONFIG_DIR=/tmp/x ST_SESSION=/tmp/x/s.json PORT=3011 node server.js`.
 
 ### SmartThings web (`lib/stweb.js`, uso pessoal, só leitura)
 
@@ -103,8 +105,11 @@ grava lá `settings.json`. Sem permissão de escrita, as definições do tablet 
 - **UI tablet** (Outfit, vidro fumado, acentos lima): energia, clima, dispositivos por piso, cenas,
   etiquetas flutuantes presas ao 3D, meteorologia IPMA (via servidor, cache 30 min).
 - **Modo ambiente** (proteção de ecrã) após 3 min sem toques: relógio + widgets; à noite fica parado e escuro.
-- **Dispositivos reais do SmartThings** (portão, Wallbox, porta, AQS Ecoforest, Petkit, câmaras, cortinas,
-  Roborock, solar) + dispositivos **planeados** (luzes, AC, estores) só visuais.
+- **Sem dados inventados:** cada dispositivo mostra de onde vem o estado — **HA** (estado e comandos),
+  **SmartThings** (sessão web, só leitura), **rotinas** (ganchos, só leitura) — ou **Sem ligação**.
+  Só os ligados ao HA aceitam comandos. Clima e energia mostram "—" / "sem dados" até haver sensores.
+- **Dispositivos:** os que estão na SmartThings, os comprados por ligar (máquinas, TVs, Xiaomi) e os
+  **planeados** (luzes, AC, estores, bateria, tomadas) — estes só aparecem no `/admin`, nunca no tablet.
 - **Acesso rápido:** os dispositivos com `"quick": true` em `config/devices.json`. Os que têm
   `"hold": true` (porta e portão) pedem um toque longo, com anel de progresso.
 
@@ -138,7 +143,8 @@ do acesso rápido dizem "pedido enviado" e não confirmam que a porta trancou ou
 | `?wxdemo=1` | meteorologia de demonstração |
 | `?view=top` | planta vista de cima |
 | `?wx=chuva\|trovoada\|neve\|nevoeiro\|nublado\|sol` | força o tempo no 3D (também em ⚙️ › Simulação do tempo) |
-| `?demo=1` | liga/desliga todos os dispositivos a cada 8 s, só nesse ecrã (testar animações) |
+| `?demo=1` | liga/desliga todos os dispositivos a cada 8 s, só nesse ecrã (testar animações; inclui energia simulada) |
+| `?sim=1` | energia simulada (6,55 kWp) no tablet/operador e no `/admin`, até haver inversor/contador |
 | `?debug=1` | mostra os erros de JavaScript no ecrã (tablet) |
 
 ## Estrutura
@@ -148,7 +154,7 @@ server.js              servidor HTTP + API REST + SSE + /api/weather (IPMA) + /a
 lib/ha.js              ponte Home Assistant (WebSocket + REST, sem dependências)
 config/local.json      ligações HA, dispositivos importados e ajustes do /admin (fora do git)
 public/admin.html      /admin (+ css/admin.css, js/admin.js)
-config/devices.json    dispositivos (SmartThings reais + planeados)
+config/devices.json    dispositivos (sem estados: vêm do HA / SmartThings / rotinas) + planeados
 config/settings.json   definições do tablet (criado pelo servidor; fora do git)
 public/index.html      interface
 public/css/domus.css   estilos (paisagem, retrato, modo ambiente)

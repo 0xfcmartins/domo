@@ -6,13 +6,12 @@
   },
   "climate": {
     "targetTemp": 22.5,
-    "indoorTemp": 22.0,
-    "humidity": 48
+    "indoorTemp": null,
+    "humidity": null
   },
   "energy": {
-    "todayKwh": 12.4,
-    "solarKw": 3.45,
-    "baseLoadW": 240
+    "todayKwh": null,
+    "solarKw": null
   },
   "devices": {
     "portao_garagem": {
@@ -20,328 +19,257 @@
       "room": "Garagem",
       "floor": "1",
       "type": "blind",
-      "state": false,
-      "powerW": 0,
-      "driver": "smartthings",
-      "deviceId": "",
       "quick": true,
       "hold": true
-    },
-    "wallbox_eqe": {
-      "name": "Wallbox Carregador EQE",
-      "room": "Garagem",
-      "floor": "1",
-      "type": "charger",
-      "state": true,
-      "powerW": 2070,
-      "driver": "smartthings",
-      "deviceId": "",
-      "quick": true
-    },
-    "camara_entrada": {
-      "name": "Câmara de Entrada",
-      "room": "Jardim",
-      "floor": "1",
-      "type": "camera",
-      "state": false,
-      "powerW": 0,
-      "driver": "smartthings",
-      "deviceId": ""
     },
     "porta_entrada": {
       "name": "Porta de Entrada",
       "room": "Sala de Entrada",
       "floor": "1",
       "type": "lock",
-      "state": true,
-      "powerW": 0,
-      "driver": "smartthings",
-      "deviceId": "",
       "quick": true,
       "hold": true
+    },
+    "camara_entrada": {
+      "name": "Câmara de Entrada",
+      "room": "Jardim",
+      "floor": "1",
+      "type": "camera"
+    },
+    "wallbox_eqe": {
+      "name": "Wallbox Carregador EQE",
+      "room": "Garagem",
+      "floor": "1",
+      "type": "charger",
+      "quick": true
     },
     "bomba_calor_aqs": {
       "name": "Bomba Calor AQS Ecoforest",
       "room": "Lavandaria",
       "floor": "2",
       "type": "heater",
-      "state": true,
-      "powerW": 0,
-      "driver": "smartthings",
-      "deviceId": "",
-      "tempC": 53.5,
       "quick": true
     },
     "camara_petcare": {
       "name": "Câmara Pet Care",
       "room": "Lavandaria",
       "floor": "2",
-      "type": "camera",
-      "state": false,
-      "powerW": 0,
-      "driver": "smartthings",
-      "deviceId": ""
+      "type": "camera"
     },
     "petkit": {
       "name": "Petkit Pura Max 2",
       "room": "Lavandaria",
       "floor": "2",
-      "type": "switch",
-      "state": true,
-      "powerW": 0,
-      "driver": "smartthings",
-      "deviceId": ""
-    },
-    "maquina_roupa": {
-      "name": "Máquina de Lavar Bespoke AI",
-      "short": "Lavar",
-      "room": "Lavandaria",
-      "floor": "2",
-      "type": "laundry",
-      "state": false,
-      "phase": "idle",
-      "powerW": 0,
-      "driver": "smartthings",
-      "deviceId": ""
-    },
-    "maquina_secar": {
-      "name": "Máquina de Secar Samsung",
-      "short": "Secar",
-      "room": "Lavandaria",
-      "floor": "2",
-      "type": "laundry",
-      "state": false,
-      "phase": "idle",
-      "powerW": 0,
-      "driver": "smartthings",
-      "deviceId": ""
+      "type": "switch"
     },
     "cortina_sala": {
       "name": "Living Room Curtain",
       "room": "Sala / Cozinha",
       "floor": "2",
-      "type": "curtain",
-      "state": true,
-      "powerW": 0,
-      "driver": "smartthings",
-      "deviceId": "",
-      "offline": true
+      "type": "curtain"
     },
     "roborock": {
       "name": "Roborock Qrevo ProX",
       "room": "Sala / Cozinha",
       "floor": "2",
-      "type": "vacuum",
-      "state": false,
-      "powerW": 0,
-      "driver": "smartthings",
-      "deviceId": "",
-      "offline": true
+      "type": "vacuum"
     },
     "smart_hub": {
       "name": "Smart Home Hub",
       "room": "Sala / Cozinha",
       "floor": "2",
-      "type": "hub",
-      "state": false,
-      "powerW": 0,
-      "driver": "smartthings",
-      "deviceId": "",
-      "offline": true
+      "type": "hub"
     },
     "cortina_suite": {
       "name": "Suite Curtain",
       "room": "Suite",
       "floor": "3",
-      "type": "curtain",
-      "state": true,
-      "powerW": 0,
-      "driver": "smartthings",
-      "deviceId": "",
-      "offline": true
+      "type": "curtain"
     },
     "led_painel_tv": {
       "name": "Ambient Light TV",
       "room": "Suite",
       "floor": "3",
-      "type": "light",
-      "state": false,
-      "powerW": 0,
-      "driver": "smartthings",
-      "deviceId": "",
-      "offline": true
+      "type": "light"
     },
     "solar_fv": {
       "name": "Solar Fotovoltaico",
       "room": "Telhado",
       "floor": "roof",
-      "type": "solar",
-      "state": true,
-      "powerW": 0,
-      "driver": "smartthings",
-      "deviceId": "",
-      "genW": 5005
+      "type": "solar"
+    },
+    "maquina_roupa": {
+      "name": "Máquina de Lavar Bespoke AI",
+      "room": "Lavandaria",
+      "floor": "2",
+      "type": "laundry",
+      "short": "Lavar"
+    },
+    "maquina_secar": {
+      "name": "Máquina de Secar Samsung",
+      "room": "Lavandaria",
+      "floor": "2",
+      "type": "laundry",
+      "short": "Secar"
+    },
+    "tv_sala": {
+      "name": "TV Samsung 85\" Neo QLED",
+      "room": "Sala / Cozinha",
+      "floor": "2",
+      "type": "tv",
+      "short": "TV Sala"
+    },
+    "tv_suite": {
+      "name": "TV Samsung 65\"",
+      "room": "Suite",
+      "floor": "3",
+      "type": "tv",
+      "short": "TV Suite"
+    },
+    "tv_quarto": {
+      "name": "TV LG 50\"",
+      "room": "Quarto",
+      "floor": "3",
+      "type": "tv",
+      "short": "TV Quarto"
+    },
+    "xiaomi_aspirador": {
+      "name": "Xiaomi Robot Vacuum 2",
+      "room": "Quartos",
+      "floor": "3",
+      "type": "vacuum"
     },
     "luz_sala_rc": {
       "name": "Luz Sala Comum",
+      "room": "Sala Comum",
       "floor": "1",
       "type": "light",
-      "state": true,
-      "powerW": 28,
-      "driver": "shelly-switch",
-      "ip": "192.168.1.101",
-      "channel": 0,
       "planned": true
     },
     "luz_wc_rc": {
       "name": "Luz WC R/C",
+      "room": "WC R/C",
       "floor": "1",
       "type": "light",
-      "state": true,
-      "powerW": 14,
-      "driver": "shelly-switch",
-      "ip": "192.168.1.102",
-      "channel": 0,
       "planned": true
     },
     "estore_rc": {
       "name": "Estore R/C 3,20m",
+      "room": "Sala Comum",
       "floor": "1",
       "type": "blind",
-      "state": true,
-      "powerW": 0,
-      "driver": "shelly-cover",
-      "ip": "192.168.1.110",
-      "channel": 0,
       "planned": true
     },
     "luz_lavandaria": {
       "name": "Luz Lavandaria",
+      "room": "Lavandaria",
       "floor": "2",
       "type": "light",
-      "state": true,
-      "powerW": 16,
-      "driver": "shelly-switch",
-      "ip": "192.168.1.103",
-      "channel": 0,
       "planned": true
     },
     "sanca_sala": {
       "name": "Sanca LED Sala",
+      "room": "Sala / Cozinha",
       "floor": "2",
       "type": "light",
-      "state": true,
-      "powerW": 36,
-      "driver": "zigbee-bridge",
-      "topic": "zigbee2mqtt/sanca_sala/set",
       "planned": true
     },
     "candeeiro_ilha": {
       "name": "Candeeiro Ilha",
+      "room": "Sala / Cozinha",
       "floor": "2",
       "type": "light",
-      "state": true,
-      "powerW": 42,
-      "driver": "shelly-switch",
-      "ip": "192.168.1.104",
-      "channel": 0,
       "planned": true
     },
     "estore_sala": {
       "name": "Estores Sala (2)",
+      "room": "Sala / Cozinha",
       "floor": "2",
       "type": "blind",
-      "state": true,
-      "powerW": 0,
-      "driver": "shelly-cover",
-      "ip": "192.168.1.112",
-      "channel": 0,
       "planned": true
     },
     "estore_cozinha": {
       "name": "Estore Cozinha",
+      "room": "Sala / Cozinha",
       "floor": "2",
       "type": "blind",
-      "state": true,
-      "powerW": 0,
-      "driver": "shelly-cover",
-      "ip": "",
-      "channel": 0,
       "planned": true
     },
     "estore_lavandaria": {
       "name": "Estore Lavandaria",
+      "room": "Lavandaria",
       "floor": "2",
       "type": "blind",
-      "state": true,
-      "powerW": 0,
-      "driver": "shelly-cover",
-      "ip": "",
-      "channel": 0,
       "planned": true
     },
     "ac_sala": {
       "name": "AC WindFree Sala",
+      "room": "Sala / Cozinha",
       "floor": "2",
       "type": "ac",
-      "state": false,
-      "powerW": 0,
-      "driver": "samsung-windfree",
-      "ip": "192.168.1.120",
       "planned": true
     },
     "luz_suite": {
       "name": "Teto Suíte",
+      "room": "Suite",
       "floor": "3",
       "type": "light",
-      "state": false,
-      "powerW": 0,
-      "driver": "shelly-switch",
-      "ip": "192.168.1.105",
-      "channel": 0,
       "planned": true
     },
     "estore_suite": {
       "name": "Estores Suíte (2)",
+      "room": "Suite",
       "floor": "3",
       "type": "blind",
-      "state": true,
-      "powerW": 0,
-      "driver": "shelly-cover",
-      "ip": "192.168.1.113",
-      "channel": 0,
       "planned": true
     },
     "estore_q1": {
       "name": "Estore Quarto Esq",
+      "room": "Quarto Esq",
       "floor": "3",
       "type": "blind",
-      "state": true,
-      "powerW": 0,
-      "driver": "shelly-cover",
-      "ip": "192.168.1.114",
-      "channel": 0,
       "planned": true
     },
     "estore_q2": {
       "name": "Estore Quarto Dir",
+      "room": "Quarto Dir",
       "floor": "3",
       "type": "blind",
-      "state": true,
-      "powerW": 0,
-      "driver": "shelly-cover",
-      "ip": "192.168.1.115",
-      "channel": 0,
       "planned": true
     },
     "ac_suite": {
       "name": "AC WindFree Suíte",
+      "room": "Suite",
       "floor": "3",
       "type": "ac",
-      "state": false,
-      "powerW": 0,
-      "driver": "samsung-windfree",
-      "ip": "192.168.1.121",
+      "planned": true
+    },
+    "ac_q1": {
+      "name": "AC WindFree Quarto Esq",
+      "room": "Quarto Esq",
+      "floor": "3",
+      "type": "ac",
+      "planned": true
+    },
+    "ac_q2": {
+      "name": "AC WindFree Quarto Dir",
+      "room": "Quarto Dir",
+      "floor": "3",
+      "type": "ac",
+      "planned": true
+    },
+    "bateria_ep12": {
+      "name": "Bateria Fox-ESS EP12",
+      "room": "Garagem",
+      "floor": "1",
+      "type": "solar",
+      "planned": true
+    },
+    "tomadas_sonoff": {
+      "name": "Tomadas Sonoff MINI-ZB1GP PM",
+      "room": "Casa",
+      "floor": "2",
+      "type": "switch",
       "planned": true
     }
   }
