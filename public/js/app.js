@@ -869,6 +869,10 @@ function deviceIcon(key, d) {
 const kw = w => `${(w / 1000).toFixed(2).replace('.', ',')} kW`;
 const tempTxt = (v, unit) => (v == null ? '—' : `${Number(v).toFixed(1)}${unit}`);
 function deviceMeta(d) {
+  if (d.virtual) return `${deviceMetaBase(d)} · virtual`;
+  return deviceMetaBase(d);
+}
+function deviceMetaBase(d) {
   if (!d.link && !DEMO) return 'Sem ligação';
   if (d.offline) return 'Offline';
   switch (d.type) {

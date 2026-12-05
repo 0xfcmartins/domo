@@ -176,6 +176,7 @@ function refreshLinks() {
   Object.entries(store.devices).forEach(([k, d]) => {
     d.link = local.map[k]?.entity ? 'ha' : stOf.has(k) ? 'smartthings' : local.hooks?.[k] ? 'gancho' : null;
     d.planned = !!(d.plannedCfg ?? d.planned) && !d.link;
+    d.virtual = !!d.stVirtual && d.link === 'smartthings';   // dispositivo virtual na SmartThings (versão antiga)
     const stCtl = d.link === 'smartthings' && !!stCommandFor(d, stweb.devices.get(stOf.get(k)), true);
     // a máquina da roupa só aceita pausar/retomar a meio de um ciclo (arrancar é na própria máquina/app)
     const laundryCtl = d.type === 'laundry' && stCtl && ['washing', 'drying', 'running', 'paused'].includes(d.phase);
@@ -235,8 +236,7 @@ function stLinks() {
   const taken = new Set(Object.values(local.stmap || {}).filter(Boolean));
   stweb.devices.forEach((d, id) => {
     if (local.stmap && id in local.stmap) { if (local.stmap[id] && store.devices[local.stmap[id]]) links.set(id, local.stmap[id]); return; }
-    // stVirtual: na SmartThings só existe um dispositivo virtual (simulação antiga) — não se liga pelo nome
-    const free = Object.keys(store.devices).filter(k => !taken.has(k) && !store.devices[k].stVirtual);
+    const free = Object.keys(store.devices).filter(k => !taken.has(k));
     const k = free.find(k => norm(store.devices[k].name) === norm(d.name))           // nome igual
       || free.find(k => norm(d.name).startsWith(`${norm(store.devices[k].name)} (`)); // "Câmara Pet Care (Lavandaria)"
     if (k) { links.set(id, k); taken.add(k); }
@@ -268,7 +268,7 @@ function stHaEntities() {
   stweb.devices.forEach((d, id) => {
     if (!d.name || d.name === id) return;            // aparelhos sem nome (ex.: telemóvel como presença)
     const virtualTwin = Object.values(store.devices).some(x => x.stVirtual && (norm(x.name) === norm(d.name) || norm(d.name).startsWith(`${norm(x.name)} (`)));
-    if (virtualTwin && !links.has(id)) return;      // simulação antiga na SmartThings: não vai para o HA
+    if (virtualTwin) return;                         // virtual da versão antiga: aparece no dashboard, não vai para o HA
     const key = links.get(id);
     const dev = key ? store.devices[key] : null;
     const caps = Object.fromEntries(Object.entries(d.caps).filter(([, v]) => v === null || typeof v !== 'object'));

@@ -237,7 +237,7 @@ function renderDevices() {
       html += `<tr>
         <td class="name"><b>${esc(d.name)}</b><small>${esc(d.room || '')} · ${esc(k)}</small></td>
         <td>${TYPE_PT[d.type] || d.type}${imported[k] ? ' <span class="tag ha">HA</span>' : ''}</td>
-        <td>${d.planned ? '<span class="muted small">planeado</span>' : LINK_TAG[d.link] || '<span class="pill warn">sem ligação</span>'}</td>
+        <td>${d.planned ? '<span class="muted small">planeado</span>' : LINK_TAG[d.link] || '<span class="pill warn">sem ligação</span>'}${d.virtual ? ' <span class="tag sim">virtual</span>' : ''}</td>
         <td class="state ${d.state && !d.offline && !d.planned && d.link ? 'on' : ''} ${d.offline || (!d.link && !d.planned) ? 'off-line' : ''}">${esc(stateText(d))}</td>
         <td>${ctlButton(k, d)}</td>
         <td><select data-map="${k}" ${!entities.length && !ent ? 'disabled title="Sem entidades: configura o Home Assistant"' : ''}>${entityOptions(ent, k)}</select></td>
