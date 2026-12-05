@@ -2091,7 +2091,7 @@ if (ENERGY_SIM) {
 const PETS = [
   { id: 'simba', name: 'Simba', species: 'gato', breed: 'Persa', color: '#e6b880', kg: 5.2 },
   { id: 'snow', name: 'Snow', species: 'gato', breed: 'Persa', color: 'conic-gradient(#f6f4f0 0 55%,#3a3638 0 80%,#d99a5a 0)', kg: 4.1 },
-  { id: 'vicky', name: 'Vicky', species: 'cão', breed: 'Spitz anão', color: '#1c1a1b', ink: '#f0c08a' },
+  { id: 'vicky', name: 'Vicky', species: 'cão', breed: 'Spitz anão', color: '#1c1a1b', ink: '#e6bb80' },
   { id: 'lucky', name: 'Lucky', species: 'cão', breed: 'Spitz alemão médio', color: '#dca25e' }
 ];
 // Locais (coordenadas do piso; y = chão). Gatos só na varanda traseira e lavandaria do piso 2;
@@ -2264,7 +2264,7 @@ function buildPersian(base, patch, spots) {
 }
 const PET_MODELS = {
   lucky: () => buildSpitz(0xdca25e, 0xf3e2c4, 1.0, { tail: 0xf4ead8 }),
-  vicky: () => buildSpitz(0x1c1a1b, 0xb5793e, 0.68, { brows: 0xc4884a }),
+  vicky: () => buildSpitz(0x1c1a1b, 0xdcaa6c, 0.68, { brows: 0xe6bb80 }),
   simba: () => buildPersian(0xe6b880, 0xd9a065),
   snow: () => buildPersian(0xf6f4f0, 0x3a3638, 0xd99a5a)
 };
