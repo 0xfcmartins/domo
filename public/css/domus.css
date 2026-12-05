@@ -652,6 +652,9 @@ body.low-power .glass {
 }
 
 .dev-tile.active .dev-ic { background: var(--lime); color: #23261f; }
+.dev-tile.done { border-color: rgba(191, 229, 154, 0.55); }
+.dev-tile.done .dev-ic { background: var(--lime); color: #23261f; animation: done-pulse 2.4s ease-in-out 6; }
+@keyframes done-pulse { 50% { box-shadow: 0 0 0 6px rgba(191, 229, 154, 0.18); } }
 .dev-tile.active.t-ac .dev-ic { background: var(--ice); }
 .dev-tile.active.t-light .dev-ic { background: var(--amber); }
 

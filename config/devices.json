@@ -92,6 +92,18 @@
       "driver": "smartthings",
       "deviceId": ""
     },
+    "maquina_roupa": {
+      "name": "Máquina Bespoke AI",
+      "short": "Roupa",
+      "room": "Lavandaria",
+      "floor": "2",
+      "type": "laundry",
+      "state": false,
+      "phase": "idle",
+      "powerW": 0,
+      "driver": "smartthings",
+      "deviceId": ""
+    },
     "cortina_sala": {
       "name": "Living Room Curtain",
       "room": "Sala / Cozinha",

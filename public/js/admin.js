@@ -9,9 +9,10 @@ let entities = [];
 let haCfg = { types: [], floors: [], local: { map: {}, imported: {}, overrides: {} } };
 let status = null;
 
-const TYPE_PT = { light: 'Luz', switch: 'Tomada', blind: 'Estore/portão', curtain: 'Cortina', lock: 'Fechadura', charger: 'Carregador', heater: 'Água quente', camera: 'Câmara', vacuum: 'Aspirador', hub: 'Hub/sensor', solar: 'Solar', ac: 'AC' };
+const TYPE_PT = { light: 'Luz', switch: 'Tomada', blind: 'Estore/portão', curtain: 'Cortina', lock: 'Fechadura', charger: 'Carregador', heater: 'Água quente', camera: 'Câmara', vacuum: 'Aspirador', hub: 'Hub/sensor', solar: 'Solar', ac: 'AC', tv: 'TV', laundry: 'Máquina da roupa' };
 const FLOOR_PT = { 1: 'R/C', 2: 'Piso 2', 3: 'Piso 3', roof: 'Cobertura' };
-const READONLY = new Set(['camera', 'hub', 'solar']);
+const READONLY = new Set(['camera', 'hub', 'solar', 'laundry']);
+const LAUNDRY_PT = { idle: 'Parada', washing: 'A lavar', drying: 'A secar', running: 'A trabalhar', paused: 'Em pausa', done: 'Roupa pronta' };
 const kw = w => `${(w / 1000).toFixed(2).replace('.', ',')} kW`;
 const kwh = v => `${v.toFixed(1).replace('.', ',')} kWh`;
 const eur = v => `${v.toFixed(2).replace('.', ',')} €`;
@@ -27,9 +28,10 @@ function toast(msg, err = false) {
   toastT = setTimeout(() => t.classList.remove('show'), 2600);
 }
 async function api(path, body) {
-  const opt = body === undefined ? {} : {
+  const pin = { 'x-admin-pin': sessionStorage.getItem('adminPin') || '' };
+  const opt = body === undefined ? { headers: pin } : {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-admin-pin': sessionStorage.getItem('adminPin') || '' },
+    headers: { 'Content-Type': 'application/json', ...pin },
     body: JSON.stringify(body)
   };
   const r = await fetch(path, opt);
@@ -52,6 +54,8 @@ function stateText(d) {
     case 'vacuum': return d.state ? 'A aspirar' : 'Na base';
     case 'solar': return kw(d.genW || 0);
     case 'hub': return 'Online';
+    case 'tv': return d.state ? `Ligada${d.media ? ` · ${d.media}` : ''}` : 'Desligada';
+    case 'laundry': return `${LAUNDRY_PT[d.phase] || (d.state ? 'A trabalhar' : 'Parada')}${d.phaseSince && d.phase !== 'idle' ? ` · ${new Date(d.phaseSince).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}` : ''}`;
     default: return d.state ? 'Ligado' : 'Desligado';
   }
 }
@@ -92,6 +96,7 @@ function show(v) {
   window.history.replaceState(null, '', `#${v}`);
   if (v === 'ha') loadEntities();
   if (v === 'log') loadLog();
+  if (v === 'st') loadHooks();
   if (v === 'energy') renderEnergy();
   render();
 }
@@ -372,6 +377,58 @@ function renderHa() {
 $('#ent-table').addEventListener('click', e => {
   const b = e.target.closest('[data-import]');
   if (b) { importing = b.dataset.import; renderHa(); }
+});
+
+// ---------------------------------------------------------------- SmartThings por rotinas (sem a API paga)
+// As rotinas da app SmartThings chamam um URL local através de um driver Edge no hub (Web Requestor).
+let hooks = null;
+let hookKey = 'maquina_roupa';
+async function loadHooks() {
+  try { hooks = await api('/api/admin/hooks'); } catch (e) { $('#st-hooks').innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+  if (!hooks.devices.some(d => d.key === hookKey)) hookKey = hooks.devices[0]?.key;
+  renderHooks();
+}
+function hookHost() {
+  const h = location.hostname;
+  if (h && h !== 'localhost' && h !== '127.0.0.1') return `${h}:${hooks.port}`;
+  const lan = hooks.lanIps.find(ip => /^192\.168\.|^10\./.test(ip)) || hooks.lanIps[0] || 'IP-DO-PC';
+  return `${lan}:${hooks.port}`;
+}
+const hookUrl = (key, v) => `http://${hookHost()}/api/hook/${hooks.token}/${key}/${v}`;
+const HOOK_NOTE = {
+  laundry: { washing: 'Rotina: "Se a máquina estiver a lavar"', drying: 'Rotina: "Se a máquina estiver a secar"', running: 'Qualquer ciclo a decorrer', paused: 'Ciclo em pausa', done: 'Rotina: "Se o ciclo terminar"', idle: 'Máquina parada / desligada' }
+};
+function renderHooks() {
+  if (!hooks) return;
+  const dev = hooks.devices.find(d => d.key === hookKey);
+  $('#st-hooks').innerHTML = `
+    <div class="toolbar" style="padding:0 16px">
+      <select id="hook-dev">${hooks.devices.map(d => `<option value="${esc(d.key)}" ${d.key === hookKey ? 'selected' : ''}>${esc(d.name)} (${esc(TYPE_PT[d.type] || d.type)})</option>`).join('')}</select>
+      <span class="muted small">Servidor: <code>${esc(hookHost())}</code></span>
+      <button class="btn small" id="hook-renew">Gerar token novo</button>
+    </div>
+    ${dev ? `<table class="tbl"><thead><tr><th>Valor</th><th>URL para o Web Requestor (GET)</th><th></th></tr></thead><tbody>
+      ${dev.values.map(v => `<tr><td><b>${esc(v)}</b>${HOOK_NOTE[dev.type]?.[v] ? `<small class="muted" style="display:block">${esc(HOOK_NOTE[dev.type][v])}</small>` : ''}</td>
+        <td><code style="word-break:break-all;display:block;max-width:560px">${esc(hookUrl(dev.key, v))}</code></td>
+        <td style="white-space:nowrap"><button class="btn small" data-hcopy="${esc(v)}">Copiar</button> <button class="btn small" data-htest="${esc(v)}">Testar</button></td></tr>`).join('')}
+    </tbody></table>` : ''}`;
+  $('#hook-dev').onchange = e => { hookKey = e.target.value; renderHooks(); };
+  $('#hook-renew').onclick = () => {
+    if (!armed.get('__hook') || armed.get('__hook') < Date.now()) { armed.set('__hook', Date.now() + 3000); toast('Clica outra vez para confirmar: as rotinas antigas deixam de funcionar'); return; }
+    armed.delete('__hook');
+    run(api('/api/admin/hook-token', {}), 'Token novo — atualiza os URLs no Web Requestor').then(loadHooks).catch(() => {});
+  };
+}
+$('#st-hooks').addEventListener('click', e => {
+  const c = e.target.closest('[data-hcopy]');
+  if (c) {
+    const u = hookUrl(hookKey, c.dataset.hcopy);
+    (navigator.clipboard?.writeText(u) || Promise.reject()).then(() => toast('URL copiado'), () => toast('Seleciona e copia o URL à mão', true));
+  }
+  const t = e.target.closest('[data-htest]');
+  if (t) {
+    fetch(`/api/hook/${hooks.token}/${hookKey}/${t.dataset.htest}`).then(r => r.text().then(x => toast(r.ok ? `Gancho OK: ${hookKey} → ${t.dataset.htest}` : x, !r.ok)));
+  }
 });
 
 // ---------------------------------------------------------------- definições (as mesmas do tablet)

@@ -52,6 +52,15 @@ docker compose up -d
 Documentação oficial: [integrações do HA](https://www.home-assistant.io/integrations/) · [ZHA](https://www.home-assistant.io/integrations/zha/) · [integração SmartThings](https://www.home-assistant.io/integrations/smartthings/) ·
 [tokens de longa duração](https://developers.home-assistant.io/docs/auth_api/#long-lived-access-token).
 
+### SmartThings sem a API paga (rotinas → gancho local)
+
+O que só existe na SmartThings (ex.: máquina Bespoke AI, cuja IA vive na app) entra sem o plano pago:
+uma **rotina** da app chama, através do driver Edge comunitário **Web Requestor** instalado no hub
+Aeotec, um URL local deste servidor (`/api/hook/<token>/<chave>/<valor>`). O `/admin` → **SmartThings**
+tem os URLs prontos e um botão para testar. O token fica em `config/local.json` (gerado no 1.º arranque).
+A máquina mostra a fase (a lavar / a secar / pronta + hora) e o cartão abre a app SmartThings no Android
+(ou my.smartthings.com no PC). Uma tomada com medição ligada ao HA também serve para "a trabalhar / pronta".
+
 ### Como funciona a ponte HA (`lib/ha.js`)
 
 - WebSocket `/api/websocket`: estados iniciais + `state_changed` em tempo real (religa com espera
@@ -150,6 +159,8 @@ public/vendor/         three.js r172 + fonte Outfit (offline)
 | `POST /api/admin/map` | `{ key, entity\|null, powerEntity?, tempEntity? }` liga um dispositivo a uma entidade |
 | `POST /api/admin/import` · `remove` | `{ entity, key, name, room, floor, type }` / `{ key }` |
 | `POST /api/admin/device` | ajustes `{ key, name?, room?, planned?, quick?, hold?, offline? }` |
+| `GET\|POST /api/hook/<token>/<key>/<valor>` | gancho local para rotinas SmartThings (ex.: `maquina_roupa/done`, `porta_entrada/locked`) |
+| `GET /api/admin/hooks` · `POST /api/admin/hook-token` | URLs prontos a copiar / gerar token novo |
 
 A qualidade gráfica e a oclusão ambiente do PC ficam só no browser do PC; as do tablet
 (`tabletQuality`, `tabletAo`) são definições partilhadas e o tablet recarrega quando a qualidade muda.

@@ -22,6 +22,7 @@ let state = {
     bomba_calor_aqs: { name: 'Bomba Calor AQS Ecoforest', room: 'Lavandaria',     floor: '2',    type: 'heater',  state: true,  powerW: 0, tempC: 53.5, quick: true },
     camara_petcare:  { name: 'Câmara Pet Care',           room: 'Lavandaria',     floor: '2',    type: 'camera',  state: false, powerW: 0 },
     petkit:          { name: 'Petkit Pura Max 2',         room: 'Lavandaria',     floor: '2',    type: 'switch',  state: true,  powerW: 0 },
+    maquina_roupa:   { name: 'Máquina Bespoke AI', short: 'Roupa', room: 'Lavandaria', floor: '2',  type: 'laundry', state: false, phase: 'idle', powerW: 0 },
     cortina_sala:    { name: 'Living Room Curtain',       room: 'Sala / Cozinha', floor: '2',    type: 'curtain', state: true,  powerW: 0, offline: true },
     roborock:        { name: 'Roborock Qrevo ProX',       room: 'Sala / Cozinha', floor: '2',    type: 'vacuum',  state: false, powerW: 0, offline: true },
     smart_hub:       { name: 'Smart Home Hub',            room: 'Sala / Cozinha', floor: '2',    type: 'hub',     state: false, powerW: 0, offline: true },
@@ -344,7 +345,9 @@ async function syncBackend() {
 
     const ev = new EventSource('/api/events');
     ev.onmessage = (msg) => {
+      const prev = state;
       state = JSON.parse(msg.data);
+      laundryNotices(prev, state);
       applyRemoteSettings(state.settings);
       reapplyEnergySim();
       updateAll();
@@ -356,7 +359,34 @@ async function syncBackend() {
   }
 }
 
-const READONLY = new Set(['camera', 'hub', 'solar']);
+const READONLY = new Set(['camera', 'hub', 'solar', 'laundry']);
+
+// Máquina da roupa: fica na app SmartThings (onde está a IA); o dashboard mostra a fase (rotinas da app
+// → gancho local, ou tomada com medição) e abre a app. No Android abre a app; fora dele, a versão web.
+const ST_WEB = 'https://my.smartthings.com';
+function openSmartThings() {
+  if (/Android/i.test(navigator.userAgent)) {
+    location.href = `intent://#Intent;package=com.samsung.android.oneconnect;S.browser_fallback_url=${encodeURIComponent(ST_WEB)};end`;
+  } else window.open(ST_WEB, '_blank', 'noopener');
+}
+const LAUNDRY_TXT = { idle: 'Parada', washing: 'A lavar', drying: 'A secar', running: 'A trabalhar', paused: 'Em pausa', done: 'Roupa pronta' };
+const hhmm = iso => { const t = new Date(iso); return Number.isNaN(+t) ? '' : t.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' }); };
+function laundryText(d) {
+  const p = d.phase || (d.state ? 'running' : 'idle');
+  const at = d.phaseSince ? hhmm(d.phaseSince) : '';
+  if (p === 'done') return `${LAUNDRY_TXT.done}${at ? ` · ${at}` : ''}`;
+  if (p === 'idle') return LAUNDRY_TXT.idle;
+  return `${LAUNDRY_TXT[p] || LAUNDRY_TXT.running}${at ? ` · desde ${at}` : ''}`;
+}
+// aviso no ecrã quando um ciclo termina (só na passagem para "pronta", não ao abrir o dashboard)
+function laundryNotices(prev, next) {
+  if (!prev?.devices || !next?.devices) return;
+  Object.entries(next.devices).forEach(([k, d]) => {
+    if (d.type === 'laundry' && d.phase === 'done' && prev.devices[k] && prev.devices[k].phase !== 'done') {
+      toast(`${d.short || d.name}: ciclo terminado`, 'i-washer');
+    }
+  });
+}
 function canControl(dev) { return dev && !dev.offline && !dev.planned && !READONLY.has(dev.type); }
 
 function setDeviceState(dev, on) {
@@ -843,7 +873,8 @@ document.querySelectorAll('.floor-btn').forEach(btn => {
 
 const ICONS = {
   light: 'i-bulb', blind: 'i-blind', ac: 'i-snow', charger: 'i-plug', camera: 'i-cam', lock: 'i-lock',
-  heater: 'i-heat', switch: 'i-paw', curtain: 'i-curtain', vacuum: 'i-robot', hub: 'i-hub', solar: 'i-sun'
+  heater: 'i-heat', switch: 'i-paw', curtain: 'i-curtain', vacuum: 'i-robot', hub: 'i-hub', solar: 'i-sun',
+  tv: 'i-tv', laundry: 'i-washer'
 };
 function deviceIcon(key, d) {
   if (key === 'portao_garagem') return 'i-car';
@@ -864,6 +895,8 @@ function deviceMeta(d) {
     case 'hub': return 'Online';
     case 'solar': return `A produzir · ${kw(d.genW ?? 0)}`;
     case 'switch': return d.state ? 'Ligado' : 'Desligado';
+    case 'tv': return d.state ? (d.media ? `Ligada · ${d.media}` : 'Ligada') : 'Desligada';
+    case 'laundry': return laundryText(d);
     default: return d.state ? `${d.powerW} W` : 'Desligado';
   }
 }
@@ -871,7 +904,7 @@ function deviceMeta(d) {
 // sítio: assim os controlos animam e a entrada escalonada não se repete a cada atualização do servidor.
 // Cada tipo tem o seu controlo; tocar no resto do cartão mostra o dispositivo no 3D e
 // 3 toques rápidos põem-no/tiram-no do acesso rápido.
-const TOGGLE_TYPES = new Set(['light', 'switch', 'ac', 'heater']);
+const TOGGLE_TYPES = new Set(['light', 'switch', 'ac', 'heater', 'tv']);
 const CTL_LABEL = {
   blind: d => (d.state ? 'Fechar' : 'Abrir'),
   lock: d => (d.state ? 'Destrancar' : 'Trancar'),
@@ -895,6 +928,7 @@ function deviceTile(key, d) {
   else if (d.offline) top = '<span class="dev-badge warn">Offline</span>';
   else if (TOGGLE_TYPES.has(d.type) && ctl) top = '<button class="toggle ctl-toggle" aria-label="Ligar/desligar"></button>';
   else if (d.type === 'camera') bottom = '<button class="ctl-pill" data-act="view"><svg><use href="#i-cam"/></svg>Ver</button>';
+  else if (d.type === 'laundry') bottom = '<button class="ctl-pill" data-act="st"><svg><use href="#i-arrow"/></svg>Abrir SmartThings</button>';
   else if (d.type === 'curtain' && ctl) bottom = '<div class="ctl-seg"><button data-act="open">Abrir</button><button data-act="close">Fechar</button></div>';
   else if (CTL_LABEL[d.type] && ctl) {
     bottom = `<button class="ctl-pill${d.hold ? ' hold' : ''}" data-act="main">${d.hold ? '<svg class="ctl-ring" viewBox="0 0 64 64"><circle cx="32" cy="32" r="29" pathLength="100"/></svg>' : ''}<span class="ctl-txt"></span></button>`;
@@ -925,6 +959,8 @@ function deviceTile(key, d) {
     stop(btn);
     btn.addEventListener('click', () => setDevice(key, btn.dataset.act === 'open'));
   });
+  const st = tile.querySelector('[data-act="st"]');
+  if (st) { stop(st); st.addEventListener('click', openSmartThings); }
   const view = tile.querySelector('[data-act="view"]');
   if (view) { stop(view); view.addEventListener('click', () => focusDevice(key)); }
 
@@ -935,6 +971,7 @@ function deviceTile(key, d) {
 }
 function fillTile(tile, key, d) {
   tile.classList.toggle('active', !!d.state && !d.offline);
+  tile.classList.toggle('done', d.type === 'laundry' && d.phase === 'done' && !d.offline);
   tile.classList.toggle('pinned', isQuick(key));
   tile.querySelector('.dev-meta').textContent = `${d.room && activeFloor === 'all' ? `${d.room} · ` : ''}${deviceMeta(d)}`;
   const txt = tile.querySelector('.ctl-txt');
@@ -1031,7 +1068,7 @@ function bindHold(el, onDone, key, focus = false) {
 }
 
 // Acesso rápido: dispositivos reais marcados "quick" (config/devices.json)
-const QUICK_NAME = { lock: 'Porta', blind: 'Portão', charger: 'Carro', heater: 'Água quente' };
+const QUICK_NAME = { lock: 'Porta', blind: 'Portão', charger: 'Carro', heater: 'Água quente', laundry: 'Roupa' };
 const QUICK_VERB = {
   lock: d => (d.state ? 'destrancar' : 'trancar'),
   blind: d => (d.state ? 'fechar' : 'abrir')
@@ -1052,6 +1089,7 @@ function quickMeta(d) {
     case 'blind': return d.state ? 'Aberto' : 'Fechado';
     case 'charger': return d.state ? kw(d.powerW) : 'Parado';
     case 'heater': return `${(d.tempC ?? 0).toFixed(0)} °C`;
+    case 'laundry': return LAUNDRY_TXT[d.phase] || (d.state ? LAUNDRY_TXT.running : LAUNDRY_TXT.idle);
     default: return deviceMeta(d);
   }
 }
@@ -1088,7 +1126,8 @@ function renderQuick() {
         <span class="quick-meta"></span>`;
       // 3 toques retiram-no do acesso rápido; no toque simples espera um instante para não
       // disparar a ação quando a intenção é tocar 3 vezes
-      if (!canControl(d)) bindTaps(b, () => focusDevice(key), () => toggleQuick(key));
+      if (d.type === 'laundry') bindTaps(b, openSmartThings, () => toggleQuick(key), { delay: 320 });
+      else if (!canControl(d)) bindTaps(b, () => focusDevice(key), () => toggleQuick(key));
       else if (d.hold) { bindHold(b, () => quickAction(key), key); bindTaps(b, () => {}, () => toggleQuick(key)); }
       else bindTaps(b, () => quickAction(key), () => toggleQuick(key), { delay: 320 });
       grid.appendChild(b);

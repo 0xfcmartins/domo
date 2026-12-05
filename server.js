@@ -1,5 +1,6 @@
 const http = require('http');
 const fs = require('fs');
+const crypto = require('crypto');
 const path = require('path');
 
 // .env (se existir): não substitui variáveis já definidas (no Docker vêm do env_file)
@@ -9,7 +10,7 @@ try {
     if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2');
   });
 } catch { /* sem .env */ }
-const { HomeAssistant, entityToDevice, deviceToService, suggestType } = require('./lib/ha');
+const { HomeAssistant, entityToDevice, deviceToService, suggestType, laundryFromPower } = require('./lib/ha');
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -26,7 +27,9 @@ let local = { map: {}, imported: {}, overrides: {} };
 try { local = { ...local, ...JSON.parse(fs.readFileSync(LOCAL_PATH, 'utf-8')) }; } catch { /* ainda não há */ }
 function saveLocal() { fs.writeFileSync(LOCAL_PATH, JSON.stringify(local, null, 2) + '\n'); }
 const KEY_RE = /^[a-z0-9_]{1,40}$/;
-const TYPES = ['light', 'switch', 'blind', 'curtain', 'lock', 'charger', 'heater', 'camera', 'vacuum', 'hub', 'solar', 'ac'];
+const TYPES = ['light', 'switch', 'blind', 'curtain', 'lock', 'charger', 'heater', 'camera', 'vacuum', 'hub', 'solar', 'ac', 'tv', 'laundry'];
+// dispositivos sem comando pelo dashboard (a máquina é controlada na app SmartThings, onde está a IA)
+const READONLY_TYPES = ['camera', 'hub', 'solar', 'laundry'];
 const FLOORS = ['1', '2', '3', 'roof'];
 const OVERRIDE_KEYS = { name: 'string', short: 'string', room: 'string', floor: 'string', planned: 'boolean', quick: 'boolean', hold: 'boolean', offline: 'boolean' };
 function applyLocal() {
@@ -35,6 +38,37 @@ function applyLocal() {
   Object.entries(local.map).forEach(([k, m]) => { if (store.devices[k] && m?.entity) store.devices[k].entity = m.entity; });
 }
 applyLocal();
+
+// Ganchos locais (/api/hook/<token>/<chave>/<valor>): as rotinas da app SmartThings chamam-nos através
+// de um driver Edge no hub (ex.: Web Requestor), na LAN e sem a API paga. O token fica em local.json.
+if (!local.hookToken) {
+  local.hookToken = crypto.randomBytes(12).toString('hex');
+  try { saveLocal(); } catch (err) { console.error('[Ganchos] não foi possível guardar o token:', err.message); }
+}
+const LAUNDRY_PHASES = ['idle', 'washing', 'drying', 'running', 'paused', 'done'];
+const LAUNDRY_ACTIVE = new Set(['washing', 'drying', 'running']);
+const HOOK_BOOL = { on: true, off: false, open: true, closed: false, close: false, locked: true, lock: true, unlocked: false, unlock: false, true: true, false: false, '1': true, '0': false, active: true, inactive: false, motion: true, clear: false };
+// valores aceites por tipo de dispositivo (o que uma rotina pode mandar)
+function hookValues(dev) {
+  return dev.type === 'laundry' ? [...LAUNDRY_PHASES, 'online', 'offline'] : [...Object.keys(HOOK_BOOL), 'online', 'offline'];
+}
+function applyHook(key, value) {
+  const dev = store.devices[key];
+  if (!dev || !hookValues(dev).includes(value)) return false;
+  if (value === 'offline' || value === 'online') { dev.offline = value === 'offline'; return true; }
+  dev.offline = false;
+  if (dev.type === 'laundry') {
+    if (dev.phase !== value) dev.phaseSince = new Date().toISOString();
+    dev.phase = value;
+    dev.state = LAUNDRY_ACTIVE.has(value);
+  } else dev.state = HOOK_BOOL[value];
+  return true;
+}
+function tokenOk(given) {
+  const a = Buffer.from(String(given));
+  const b = Buffer.from(local.hookToken);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 // Registo curto de eventos (mostrado no /admin)
 const eventLog = [];
@@ -144,6 +178,7 @@ function applyEntityState(id, st) {
     } else if (st && m.powerEntity === id) {
       const v = Number(st.state);
       if (Number.isFinite(v)) dev.powerW = st.attributes?.unit_of_measurement === 'kW' ? v * 1000 : v;
+      if (Number.isFinite(v) && dev.type === 'laundry') Object.assign(dev, laundryFromPower(dev, dev.powerW));
     } else if (st && m.tempEntity === id) {
       const v = Number(st.state);
       if (Number.isFinite(v)) dev.tempC = v;
@@ -248,7 +283,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(404, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: 'Dispositivo não encontrado' }));
     }
-    if (dev.planned || dev.offline || ['camera', 'hub', 'solar'].includes(dev.type)) {
+    if (dev.planned || dev.offline || READONLY_TYPES.includes(dev.type)) {
       res.writeHead(409, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: 'Dispositivo sem controlo (planeado, offline ou só leitura)' }));
     }
@@ -289,6 +324,19 @@ const server = http.createServer(async (req, res) => {
 
   // ---------------------------------------------------------------- /admin
   if (url.pathname.startsWith('/api/admin/')) return handleAdmin(req, res, url);
+
+  // Ganchos das rotinas SmartThings (GET ou POST; tudo no caminho, sem corpo)
+  if (url.pathname.startsWith('/api/hook/') && (req.method === 'GET' || req.method === 'POST')) {
+    const [token, key, value] = url.pathname.slice('/api/hook/'.length).split('/').map(x => decodeURIComponent(x || ''));
+    const reply = (code, msg) => { res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(msg); };
+    if (!token || !tokenOk(token)) return reply(403, 'token errado');
+    if (!store.devices[key]) return reply(404, 'dispositivo desconhecido');
+    const v = String(value).toLowerCase();
+    if (!applyHook(key, v)) return reply(400, `valor inválido; aceites: ${hookValues(store.devices[key]).join(', ')}`);
+    logEvent('hook', `${key} → ${v}`);
+    broadcastSoon();
+    return reply(200, 'ok');
+  }
   if (url.pathname === '/admin/') {
     res.writeHead(301, { Location: `/admin${url.search}` });
     return res.end();
@@ -342,6 +390,10 @@ const server = http.createServer(async (req, res) => {
 // API do /admin. Leitura livre na LAN; alterações pedem o PIN se ADMIN_PIN estiver definido (.env)
 // ---------------------------------------------------------------------------
 const startedAt = Date.now();
+function lanIps() {
+  return Object.values(require('os').networkInterfaces()).flat()
+    .filter(i => i && i.family === 'IPv4' && !i.internal).map(i => i.address);
+}
 function json(res, code, obj) {
   res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(obj));
@@ -361,7 +413,17 @@ async function handleAdmin(req, res, url) {
         imported: Object.keys(local.imported).length
       });
     }
-    if (route === 'config') return json(res, 200, { local, baseKeys: [...BASE_KEYS], types: TYPES, floors: FLOORS });
+    if (route === 'config') {
+      const { hookToken, ...pub } = local;        // o token dos ganchos só sai por /hooks
+      return json(res, 200, { local: pub, baseKeys: [...BASE_KEYS], types: TYPES, floors: FLOORS });
+    }
+    if (route === 'hooks') {                      // URLs prontos a copiar para o Web Requestor
+      if (process.env.ADMIN_PIN && req.headers['x-admin-pin'] !== process.env.ADMIN_PIN) return json(res, 401, { error: 'PIN errado' });
+      const shown = d => d.type === 'laundry' ? hookValues(d)
+        : [...({ lock: ['locked', 'unlocked'], blind: ['open', 'closed'], curtain: ['open', 'closed'], camera: ['motion', 'clear'] }[d.type] || ['on', 'off']), 'offline', 'online'];
+      const devices = Object.entries(store.devices).filter(([, d]) => !d.planned).map(([k, d]) => ({ key: k, name: d.name, type: d.type, values: shown(d) }));
+      return json(res, 200, { token: local.hookToken, port: Number(PORT), lanIps: lanIps(), devices });
+    }
     if (route === 'entities') {
       if (url.searchParams.get('refresh') === '1' && ha.configured) {
         try { await ha.refresh(); } catch (err) { return json(res, 502, { error: err.message }); }
@@ -376,7 +438,12 @@ async function handleAdmin(req, res, url) {
   if (process.env.ADMIN_PIN && req.headers['x-admin-pin'] !== process.env.ADMIN_PIN) return json(res, 401, { error: 'PIN errado' });
   const body = await readJsonBody(req);
   const key = String(body.key || '');
-  const ok = () => { try { saveLocal(); } catch (err) { return json(res, 500, { error: `não foi possível guardar: ${err.message}` }); } broadcastState(); return json(res, 200, { ok: true, local }); };
+  const ok = () => {
+    try { saveLocal(); } catch (err) { return json(res, 500, { error: `não foi possível guardar: ${err.message}` }); }
+    broadcastState();
+    const { hookToken, ...pub } = local;
+    return json(res, 200, { ok: true, local: pub });
+  };
 
   if (route === 'map') {                         // { key, entity|null, powerEntity?, tempEntity? }
     if (!store.devices[key]) return json(res, 404, { error: 'dispositivo desconhecido' });
@@ -435,6 +502,11 @@ async function handleAdmin(req, res, url) {
     });
     local.overrides[key] = o;
     logEvent('admin', `${key}: ${JSON.stringify(body)}`);
+    return ok();
+  }
+  if (route === 'hook-token') {                  // gera um token novo (os URLs antigos deixam de funcionar)
+    local.hookToken = crypto.randomBytes(12).toString('hex');
+    logEvent('admin', 'token dos ganchos renovado');
     return ok();
   }
   if (route === 'ha-reconnect') {

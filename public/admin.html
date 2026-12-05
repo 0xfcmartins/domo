@@ -19,6 +19,7 @@
       <button data-view="energy">Energia</button>
       <button data-view="pets">Animais</button>
       <button data-view="ha">Home Assistant</button>
+      <button data-view="st">SmartThings</button>
       <button data-view="settings">Definições do tablet</button>
       <button data-view="log">Registo</button>
     </nav>
@@ -105,6 +106,32 @@
         <button class="btn" id="ent-refresh">Atualizar</button>
       </div>
       <div class="card flush"><table class="tbl" id="ent-table"></table></div>
+    </section>
+
+    <!-- SMARTTHINGS (rotinas → gancho local) -->
+    <section id="v-st" class="view" hidden>
+      <header><h1>SmartThings <span class="tag">sem API paga</span></h1>
+        <p>Para o que só existe na SmartThings (ex.: máquina Bespoke AI). As rotinas da app avisam este servidor na rede local, através do hub Aeotec. O controlo e a IA continuam na app.</p></header>
+      <div class="grid2">
+        <div class="card"><h2>Como ligar</h2>
+          <ol class="steps">
+            <li>Instala o driver Edge <b>Web Requestor</b> (comunidade, de Todd Austin) no hub: abre o convite do canal no fórum, inscreve o hub e instala o driver.</li>
+            <li>Na app SmartThings: <b>Adicionar dispositivo → Procurar nas proximidades</b>. Aparece "Web Requestor" (pode demorar até 12 h a chegar ao hub).</li>
+            <li>Nas definições do Web Requestor, cola um URL daqui (um por espaço) no formato <code>GET:http://…</code>.</li>
+            <li>Cria uma <b>rotina</b> por evento: <i>Se</i> a máquina terminar o ciclo → <i>Então</i> Web Requestor envia o pedido n.º X.</li>
+            <li>Carrega em <b>Testar</b> aqui para ver o cartão mudar no tablet; depois testa a rotina a sério.</li>
+          </ol>
+          <p class="muted small">O servidor tem de estar sempre ligado e com IP fixo na rede (reserva DHCP no router). <a href="https://community.smartthings.com/t/st-edge-web-requestor-a-driver-to-issue-local-post-and-get-http-requests/232911" target="_blank">Tópico do Web Requestor</a></p>
+        </div>
+        <div class="card"><h2>Notas</h2>
+          <ul class="list">
+            <li>Mostra o estado (a lavar, a secar, pronta) e a hora; o tempo restante não chega pelas rotinas.</li>
+            <li>O URL leva um token: quem o tiver pode mudar o estado mostrado (não controla aparelhos). Se o partilhares sem querer, gera um novo.</li>
+            <li>Opcional: uma tomada com medição de 16 A ligada ao HA também deteta "a trabalhar" / "pronta" sozinha (liga-a em Dispositivos como entidade de potência).</li>
+          </ul>
+        </div>
+      </div>
+      <div class="card flush"><div style="padding:14px 16px 0"><h2>URLs dos ganchos</h2></div><div id="st-hooks" style="padding:0 0 6px"><p class="muted" style="padding:0 16px">a carregar…</p></div></div>
     </section>
 
     <!-- DEFINIÇÕES -->
