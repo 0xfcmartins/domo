@@ -201,6 +201,7 @@ A qualidade gráfica e a oclusão ambiente do PC ficam só no browser do PC; as 
 - **Robustez:** um erro numa rota devolve 500 e fica no registo do `/admin`; o servidor não cai.
   Corpos JSON limitados a 64 KB.
 - **Saúde:** `GET /api/health` (usado pelo `HEALTHCHECK` do Docker).
-- **Tablet:** instalável em ecrã inteiro (`manifest.webmanifest`, ícones em `public/icons/`), ecrã sempre
-  ligado (Wake Lock) e indicador de ligação quando o servidor cai (o tablet volta a ligar sozinho).
+- **Tablet:** indicador de ligação quando o servidor cai (o tablet volta a ligar sozinho). Ecrã inteiro
+  (`manifest.webmanifest`, ícones em `public/icons/`) e ecrã sempre ligado (Wake Lock) só funcionam com
+  HTTPS; por `http://<IP>:3000` quem trata disso é o browser de quiosque (ex.: Fully Kiosk Browser).
 - **Testes:** `npm test` arranca o servidor com configuração temporária, sem HA nem SmartThings.
