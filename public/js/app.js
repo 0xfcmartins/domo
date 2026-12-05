@@ -340,6 +340,7 @@ async function syncBackend() {
     state = remote;
     backendOnline = true;
     applyRemoteSettings(state.settings);
+    onlyFromSmartThings(state);
     reapplyEnergySim();
     updateAll();
 
@@ -349,6 +350,7 @@ async function syncBackend() {
       state = JSON.parse(msg.data);
       laundryNotices(prev, state);
       applyRemoteSettings(state.settings);
+      onlyFromSmartThings(state);
       reapplyEnergySim();
       updateAll();
     };
@@ -360,6 +362,12 @@ async function syncBackend() {
 }
 
 const READONLY = new Set(['camera', 'hub', 'solar', 'laundry']);
+
+// Teste "só SmartThings": fica só com os aparelhos que o servidor leu da SmartThings web
+function onlyFromSmartThings(st) {
+  if (!settings?.stOnly || !st?.devices) return;
+  st.devices = Object.fromEntries(Object.entries(st.devices).filter(([, d]) => d.source === 'smartthings-web'));
+}
 
 // Máquina da roupa: fica na app SmartThings (onde está a IA); o dashboard mostra a fase (rotinas da app
 // → gancho local, ou tomada com medição) e abre a app. No Android abre a app; fora dele, a versão web.
@@ -376,6 +384,8 @@ function laundryText(d) {
   const at = d.phaseSince ? hhmm(d.phaseSince) : '';
   if (p === 'done') return `${LAUNDRY_TXT.done}${at ? ` · ${at}` : ''}`;
   if (p === 'idle') return LAUNDRY_TXT.idle;
+  const left = d.endsAt ? Math.round((new Date(d.endsAt) - Date.now()) / 60000) : null;
+  if (left != null && left > 0 && (p === 'washing' || p === 'drying' || p === 'running')) return `${LAUNDRY_TXT[p] || LAUNDRY_TXT.running} · falta${left === 1 ? '' : 'm'} ${left} min`;
   return `${LAUNDRY_TXT[p] || LAUNDRY_TXT.running}${at ? ` · desde ${at}` : ''}`;
 }
 // aviso no ecrã quando um ciclo termina (só na passagem para "pronta", não ao abrir o dashboard)
@@ -491,7 +501,7 @@ function sceneActions(sceneName) {
   if (sceneName === 'em_casa') {
     selectFloor('all');
     SCENE_DEVICES.em_casa.forEach(k => {
-      if (!state.devices[k].state) toggleDevice(k);
+      if (state.devices[k] && !state.devices[k].state) toggleDevice(k);
     });
   } else if (sceneName === 'cinema_suite') {
     selectFloor('3');
@@ -2579,14 +2589,14 @@ const SETTINGS_KEY = 'domo.settings';
 const SETTINGS_DEFAULT = {
   roof: false, labels: true, petLabels: true, petModels: true,
   cardEnergy: true, cardClimate: true, cardScenes: true, planned: true, weatherPill: true,
-  ao: true, quality: 'auto', idleMin: 2, tabletAo: true, tabletQuality: 'auto', quickKeys: null, wxSim: 'auto'
+  ao: true, quality: 'auto', idleMin: 2, tabletAo: true, tabletQuality: 'auto', quickKeys: null, wxSim: 'auto', stOnly: false
 };
 var settings = (() => {   // var: pode ser consultado (como undefined) antes desta linha correr
   try { return { ...SETTINGS_DEFAULT, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; } catch { return { ...SETTINGS_DEFAULT }; }
 })();
 // As do tablet (mostrar/ocultar, modo ambiente, qualidade e AO do tablet) guardam-se no servidor e chegam
 // ao tablet pelo SSE. A qualidade e a AO do PC (quality, ao) ficam só no localStorage do PC.
-const SHARED_KEYS = ['roof', 'labels', 'petLabels', 'petModels', 'cardEnergy', 'cardClimate', 'cardScenes', 'planned', 'weatherPill', 'idleMin', 'tabletAo', 'tabletQuality', 'quickKeys', 'wxSim'];
+const SHARED_KEYS = ['roof', 'labels', 'petLabels', 'petModels', 'cardEnergy', 'cardClimate', 'cardScenes', 'planned', 'weatherPill', 'idleMin', 'tabletAo', 'tabletQuality', 'quickKeys', 'wxSim', 'stOnly'];
 function cacheSettings() {
   try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* modo privado: fica só nesta sessão */ }
 }
@@ -2648,6 +2658,7 @@ const SETTINGS_UI = [
   { k: 'cardClimate', label: 'Cartão Clima & Conforto' },
   { k: 'cardScenes', label: 'Cenas' },
   { k: 'planned', label: 'Dispositivos planeados', note: 'só no operador' },
+  { k: 'stOnly', label: 'Só o que está na SmartThings', note: 'teste' },
   { k: 'weatherPill', label: 'Meteorologia na barra de topo' },
   { group: 'Simulação do tempo' },
   { k: 'wxSim', label: 'Tempo no 3D', options: [['auto', 'IPMA'], ['sun', 'Sol'], ['cloud', 'Nublado'], ['rain', 'Chuva'], ['storm', 'Trovoada'], ['snow', 'Neve'], ['fog', 'Nevoeiro']], note: 'IPMA: só no modo ambiente, conforme a previsão; os outros mostram-se sempre' },

@@ -11,6 +11,7 @@ try {
   });
 } catch { /* sem .env */ }
 const { HomeAssistant, entityToDevice, deviceToService, suggestType, laundryFromPower } = require('./lib/ha');
+const { SmartThingsWeb, stToDevice } = require('./lib/stweb');
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -23,7 +24,7 @@ const BASE_KEYS = new Set(Object.keys(store.devices));
 // Alterações feitas no /admin: ligação dispositivo ↔ entidade HA, dispositivos importados do HA e
 // ajustes (planeado, acesso rápido, nome, divisão). Ficam em config/local.json (fora do git).
 const LOCAL_PATH = path.join(__dirname, 'config', 'local.json');
-let local = { map: {}, imported: {}, overrides: {} };
+let local = { map: {}, imported: {}, overrides: {}, stmap: {} };
 try { local = { ...local, ...JSON.parse(fs.readFileSync(LOCAL_PATH, 'utf-8')) }; } catch { /* ainda não há */ }
 function saveLocal() { fs.writeFileSync(LOCAL_PATH, JSON.stringify(local, null, 2) + '\n'); }
 const KEY_RE = /^[a-z0-9_]{1,40}$/;
@@ -87,6 +88,7 @@ const SETTINGS_DEFAULTS = {
   cardEnergy: true, cardClimate: true, cardScenes: true, planned: true,
   weatherPill: true, idleMin: 2, tabletAo: true, tabletQuality: 'auto',
   wxSim: 'auto',
+  stOnly: false,           // teste: o tablet mostra só os aparelhos lidos da SmartThings
   quickKeys: null          // null = usar "quick" do devices.json; lista = escolha feita no tablet (3 toques)
 };
 // idleMin em minutos: 0,25 = 15 s, 0,5 = 30 s (1/3/10 ficam aceites por compatibilidade)
@@ -153,6 +155,7 @@ function broadcastSoon() {                      // vários eventos do HA seguido
 }
 function broadcastState() {
   store.ha = ha.getStatus();                    // só o estado da ligação (o token nunca vai para aqui)
+  store.st = stweb.getStatus();                 // idem: os cookies da SmartThings nunca saem do servidor
   const payload = `data: ${JSON.stringify(store)}\n\n`;
   for (const res of sseClients) {
     res.write(payload);
@@ -196,6 +199,38 @@ ha.on('connected', () => { logEvent('ha', 'ligado ao Home Assistant'); broadcast
 ha.on('disconnected', () => { logEvent('ha', 'ligação ao Home Assistant perdida'); broadcastSoon(); });
 ha.start();
 
+// SmartThings web (só leitura, uso pessoal): aparelhos que só existem na SmartThings. Liga-se a um
+// dispositivo do dashboard pelo nome igual (automático) ou pela escolha feita no /admin (local.stmap:
+// deviceId -> chave, '' = não ligar). O HA tem prioridade: um dispositivo com entidade HA ignora isto.
+const stweb = new SmartThingsWeb({ sessionPath: path.join(__dirname, 'config', 'st-profile', 'session.json') });
+const norm = x => String(x || '').trim().toLowerCase();
+function stLinks() {
+  const links = new Map();                         // deviceId -> chave
+  const taken = new Set(Object.values(local.stmap || {}).filter(Boolean));
+  stweb.devices.forEach((d, id) => {
+    if (local.stmap && id in local.stmap) { if (local.stmap[id] && store.devices[local.stmap[id]]) links.set(id, local.stmap[id]); return; }
+    const free = Object.keys(store.devices).filter(k => !taken.has(k) && !store.devices[k].planned);
+    const k = free.find(k => norm(store.devices[k].name) === norm(d.name))           // nome igual
+      || free.find(k => norm(d.name).startsWith(`${norm(store.devices[k].name)} (`)); // "Câmara Pet Care (Lavandaria)"
+    if (k) { links.set(id, k); taken.add(k); }
+  });
+  return links;
+}
+function applySt() {
+  stLinks().forEach((key, id) => {
+    const dev = store.devices[key];
+    if (!dev || local.map[key]?.entity) return;
+    const upd = stToDevice(dev, stweb.devices.get(id));
+    if (local.overrides[key]?.offline === true) upd.offline = true;
+    Object.assign(dev, upd);
+    dev.source = 'smartthings-web';
+  });
+}
+stweb.on('update', () => { applySt(); broadcastSoon(); });
+stweb.on('connected', () => { logEvent('st', `SmartThings web ligada (${stweb.devices.size} aparelhos)`); broadcastSoon(); });
+stweb.on('disconnected', err => { logEvent('st', `SmartThings web: ${err.message}`); broadcastSoon(); });
+stweb.start();
+
 async function dispatchHardwareCommand(id, dev) {
   console.log(`[HW Bridge] ${id} (${dev.driver}) -> state=${dev.state}`);
   logEvent('cmd', `${id} → ${dev.state ? 'ligar/abrir' : 'desligar/fechar'}`);
@@ -208,6 +243,7 @@ async function dispatchHardwareCommand(id, dev) {
     await ha.callService(...svc);
     return;
   }
+  if (dev.source === 'smartthings-web') throw new Error('este aparelho vem da SmartThings só em leitura — controla-o na app SmartThings');
 
   try {
     if (dev.driver === 'shelly-switch' && dev.ip) {
@@ -432,6 +468,10 @@ async function handleAdmin(req, res, url) {
       return json(res, 200, { entities: ha.entities().map(e => ({ ...e, suggestedType: suggestType(e), usedBy: used.get(e.entity_id) || null })) });
     }
     if (route === 'log') return json(res, 200, { log: eventLog.slice(-100).reverse() });
+    if (route === 'st') {
+      const links = stLinks();
+      return json(res, 200, { status: stweb.getStatus(), devices: stweb.list().map(d => ({ ...d, linkedTo: links.get(d.id) || null, explicit: d.id in (local.stmap || {}) })) });
+    }
     return json(res, 404, { error: 'rota desconhecida' });
   }
   if (req.method !== 'POST') return json(res, 405, { error: 'método não suportado' });
@@ -503,6 +543,21 @@ async function handleAdmin(req, res, url) {
     local.overrides[key] = o;
     logEvent('admin', `${key}: ${JSON.stringify(body)}`);
     return ok();
+  }
+  if (route === 'stmap') {                       // { deviceId, key|null } (null = não ligar)
+    const id = String(body.deviceId || '');
+    if (!stweb.devices.has(id)) return json(res, 404, { error: 'aparelho SmartThings desconhecido' });
+    if (body.key && !store.devices[body.key]) return json(res, 404, { error: 'dispositivo desconhecido' });
+    local.stmap = local.stmap || {};
+    if (body.key === undefined) delete local.stmap[id];            // volta ao automático (nome igual)
+    else local.stmap[id] = body.key || '';
+    applySt();
+    logEvent('admin', `SmartThings ${stweb.devices.get(id).name} → ${body.key || '—'}`);
+    return ok();
+  }
+  if (route === 'st-restart') {                  // depois de correr scripts/st-login.js
+    stweb.restart();
+    return json(res, 200, { ok: true });
   }
   if (route === 'hook-token') {                  // gera um token novo (os URLs antigos deixam de funcionar)
     local.hookToken = crypto.randomBytes(12).toString('hex');

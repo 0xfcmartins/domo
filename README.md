@@ -61,6 +61,19 @@ tem os URLs prontos e um botão para testar. O token fica em `config/local.json`
 A máquina mostra a fase (a lavar / a secar / pronta + hora) e o cartão abre a app SmartThings no Android
 (ou my.smartthings.com no PC). Uma tomada com medição ligada ao HA também serve para "a trabalhar / pronta".
 
+### SmartThings web (`lib/stweb.js`, uso pessoal, só leitura)
+
+Alternativa aos ganchos: o servidor usa a sessão da versão web (my.smartthings.com) — a mesma ligação
+socket.io da página — para ler todos os aparelhos e receber os eventos em tempo real. Sem comandos.
+1. `node scripts/st-login.js` abre um Chrome; inicias sessão à mão (2FA incluído). Os cookies ficam em
+   `config/st-profile/session.json` (0600, fora do git). A palavra-passe não é guardada.
+2. Reinicia o servidor (ou `/admin` → SmartThings → **Voltar a ligar**). Os aparelhos ligam-se aos do
+   dashboard pelo nome; muda-se no `/admin`. Um dispositivo com entidade HA usa o HA.
+3. Sessão expirada → o `/admin` avisa e o servidor para (não tenta de novo sozinho); repete o passo 1.
+
+Não é uma API oficial: vai contra os termos da SmartThings (risco: bloqueio da conta) e pode deixar de
+funcionar se a página mudar. Definição de teste **Só o que está na SmartThings** (`stOnly`) no tablet.
+
 ### Como funciona a ponte HA (`lib/ha.js`)
 
 - WebSocket `/api/websocket`: estados iniciais + `state_changed` em tempo real (religa com espera

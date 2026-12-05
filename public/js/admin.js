@@ -96,7 +96,7 @@ function show(v) {
   window.history.replaceState(null, '', `#${v}`);
   if (v === 'ha') loadEntities();
   if (v === 'log') loadLog();
-  if (v === 'st') loadHooks();
+  if (v === 'st') { loadHooks(); loadStWeb(); }
   if (v === 'energy') renderEnergy();
   render();
 }
@@ -431,6 +431,34 @@ $('#st-hooks').addEventListener('click', e => {
   }
 });
 
+// sessão da SmartThings web: aparelhos lidos e a que dispositivo do dashboard estão ligados
+let stweb = null;
+async function loadStWeb() {
+  try { stweb = await api('/api/admin/st'); } catch (e) { $('#st-web').innerHTML = `<p class="muted" style="padding:0 16px">${esc(e.message)}</p>`; return; }
+  renderStWeb();
+}
+function renderStWeb() {
+  if (!stweb) return;
+  const s = stweb.status;
+  const pill = !s.configured ? '<span class="pill warn">sem sessão</span>' : s.expired ? '<span class="pill err">sessão expirada</span>' : s.connected ? '<span class="pill ok">ligada</span>' : '<span class="pill warn">a ligar…</span>';
+  const opts = cur => `<option value="">— não ligar —</option>${Object.entries(store?.devices || {}).filter(([, d]) => !d.planned).map(([k, d]) => `<option value="${esc(k)}" ${k === cur ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}`;
+  $('#st-web').innerHTML = `
+    <div class="toolbar" style="padding:0 16px">${pill}
+      <span class="muted small">${s.devices} aparelhos${s.lastUpdate ? ` · lido às ${new Date(s.lastUpdate).toLocaleTimeString('pt-PT')}` : ''}${s.lastError ? ` · ${esc(s.lastError)}` : ''}</span>
+      <button class="btn small" id="st-restart">Voltar a ligar</button></div>
+    ${!s.configured || s.expired ? '<p class="muted small" style="padding:0 16px">No PC do servidor, corre <code>node scripts/st-login.js</code>, inicia sessão na janela do Chrome e depois carrega em "Voltar a ligar".</p>' : ''}
+    ${stweb.devices.length ? `<table class="tbl"><thead><tr><th>Aparelho SmartThings</th><th>Estado</th><th>Mostra no dashboard como</th></tr></thead><tbody>
+      ${stweb.devices.map(d => `<tr><td class="name"><b>${esc(d.name)}</b><small>${d.health === 'OFFLINE' ? 'offline' : ''}</small></td>
+        <td class="state">${esc(d.summary || '—')}</td>
+        <td><select data-stmap="${esc(d.id)}">${opts(d.linkedTo)}</select>${d.explicit ? '' : ' <span class="tag">auto (nome)</span>'}</td></tr>`).join('')}
+    </tbody></table>` : ''}`;
+  $('#st-restart').onclick = () => run(api('/api/admin/st-restart', {}), 'A ligar à SmartThings…').then(() => setTimeout(loadStWeb, 3000)).catch(() => {});
+}
+$('#st-web').addEventListener('change', e => {
+  const sel = e.target.closest('[data-stmap]');
+  if (sel) run(api('/api/admin/stmap', { deviceId: sel.dataset.stmap, key: sel.value || null }), 'Ligação guardada').then(loadStWeb).catch(() => {});
+});
+
 // ---------------------------------------------------------------- definições (as mesmas do tablet)
 const SET_UI = [
   { group: 'Mostrar no 3D' },
@@ -443,6 +471,7 @@ const SET_UI = [
   { k: 'cardClimate', label: 'Cartão Clima & Conforto' },
   { k: 'cardScenes', label: 'Cenas' },
   { k: 'planned', label: 'Dispositivos planeados', note: 'só no operador' },
+  { k: 'stOnly', label: 'Só o que está na SmartThings', note: 'teste: esconde planeados e o resto no tablet' },
   { k: 'weatherPill', label: 'Meteorologia na barra de topo' },
   { group: 'Simulação do tempo' },
   { k: 'wxSim', label: 'Tempo no 3D', options: [['auto', 'IPMA'], ['sun', 'Sol'], ['cloud', 'Nublado'], ['rain', 'Chuva'], ['storm', 'Trovoada'], ['snow', 'Neve'], ['fog', 'Nevoeiro']] },
