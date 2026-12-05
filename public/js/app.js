@@ -2089,13 +2089,14 @@ if (ENERGY_SIM) {
 // Simba e Snow (gatos), Vicky e Lucky (cães). Lucky: Spitz alemão médio, dourado.
 // ---------------------------------------------------------------------------
 const PETS = [
-  { id: 'simba', name: 'Simba', species: 'gato', breed: 'Persa', color: '#e9bd6c', kg: 5.2 },
-  { id: 'snow', name: 'Snow', species: 'gato', breed: 'Persa', color: 'linear-gradient(135deg,#f4f4f2 55%,#2a2828 56%)', kg: 4.1 },
-  { id: 'vicky', name: 'Vicky', species: 'cão', breed: 'Spitz anão', color: '#2b2829', ink: '#fff' },
-  { id: 'lucky', name: 'Lucky', species: 'cão', breed: 'Spitz alemão médio', color: '#e2ad5c' }
+  { id: 'simba', name: 'Simba', species: 'gato', breed: 'Persa', color: '#e6b880', kg: 5.2 },
+  { id: 'snow', name: 'Snow', species: 'gato', breed: 'Persa', color: 'conic-gradient(#f6f4f0 0 55%,#3a3638 0 80%,#d99a5a 0)', kg: 4.1 },
+  { id: 'vicky', name: 'Vicky', species: 'cão', breed: 'Spitz anão', color: '#1c1a1b', ink: '#f0c08a' },
+  { id: 'lucky', name: 'Lucky', species: 'cão', breed: 'Spitz alemão médio', color: '#dca25e' }
 ];
 // Locais (coordenadas do piso; y = chão). Gatos só na varanda traseira e lavandaria do piso 2;
-// Lucky sempre no jardim; Vicky anda pela casa.
+// Lucky sempre no jardim; a Vicky anda pela casa toda e muda de piso pela escada.
+// via: pontos de passagem desde o centro do piso (NAV.hub) até ao local (portas, corredores)
 const PLACES = {
   jardimA: { floor: '1', label: 'Jardim', pos: [0.9, 0.08, 9.6], cam: true },
   jardimB: { floor: '1', label: 'Jardim (junto ao muro)', pos: [2.2, 0.08, 11.4], cam: true },
@@ -2103,19 +2104,26 @@ const PLACES = {
   salaRC: { floor: '1', label: 'Sala comum', pos: [1.4, 0.13, 3.4] },
   hall: { floor: '1', label: 'Hall', pos: [-1.5, 0.13, 5.4] },
   salaP2: { floor: '2', label: 'Sala', pos: [1.0, 0.15, 4.6] },
-  cozinha: { floor: '2', label: 'Cozinha', pos: [0.9, 0.13, -2.6] },
+  cozinha: { floor: '2', label: 'Cozinha', pos: [0.9, 0.15, -2.6] },
   lavandaria: { floor: '2', label: 'Lavandaria', pos: [-2.0, 0.15, -5.1] },
   varanda: { floor: '2', label: 'Varanda traseira', pos: [1.2, 0.15, -7.15] },
-  varandaB: { floor: '2', label: 'Varanda traseira', pos: [-0.6, 0.15, -7.15] }
+  varandaB: { floor: '2', label: 'Varanda traseira', pos: [-0.6, 0.15, -7.15] },
+  corredor3: { floor: '3', label: 'Corredor (piso 3)', pos: [-0.9, 0.15, -1.3] },
+  suite: { floor: '3', label: 'Suíte', pos: [-0.3, 0.15, 4.7], via: [[0.55, -1.3], [0.55, -0.2], [0.65, 3.0]] },
+  quartoA: { floor: '3', label: 'Quarto 1', pos: [-1.0, 0.15, -3.6], via: [[-0.5, -1.4], [-0.5, -2.5]] },
+  quartoB: { floor: '3', label: 'Quarto 2', pos: [1.1, 0.15, -3.6], via: [[0.55, -1.4], [0.55, -2.5]] }
 };
+const VICKY_DAY = ['salaP2', 'cozinha', 'salaRC', 'suite', 'hall', 'salaP2', 'quartoA', 'corredor3', 'cozinha', 'salaRC', 'quartoB', 'salaP2'];
+const petsFast = qs.has('petsfast');                  // ?petsfast: a Vicky muda de sítio a cada minuto (para ver)
+const isNight = h => h >= 23 || h < 7;
 function petsAt(h) {
   const slot = Math.floor(h * 2);                       // muda de sítio a cada 30 min
   const garden = ['jardimA', 'jardimB', 'jardimC'];
-  const house = ['salaRC', 'hall', 'salaP2', 'cozinha', 'salaRC', 'hall'];
   const catSpots = ['varanda', 'lavandaria', 'varandaB', 'lavandaria'];
+  const vSlot = petsFast ? Math.floor(Date.now() / 60000) : Math.floor(h * 3);   // a cada 20 min
   return {
     lucky: garden[slot % garden.length],
-    vicky: h >= 22 || h < 7 ? 'salaRC' : house[slot % house.length],
+    vicky: isNight(h) && !petsFast ? 'suite' : VICKY_DAY[vSlot % VICKY_DAY.length],
     simba: catSpots[slot % catSpots.length],
     snow: catSpots[(slot + 1) % catSpots.length] === catSpots[slot % catSpots.length] ? 'lavandaria' : catSpots[(slot + 1) % catSpots.length]
   };
@@ -2169,10 +2177,11 @@ function addLeg(g, m, x, z, hip, len, r) {
   g.add(pivot);
   return pivot;
 }
-// Spitz (Lucky dourado médio, Vicky preta anã): corpo fofo, juba, orelhas bicudas, cauda enrolada
-function buildSpitz(body, chest, scale) {
+// Spitz (Lucky laranja-creme com cauda clara; Vicky preta com marcas castanhas): corpo fofo, juba,
+// orelhas bicudas, cauda enrolada
+function buildSpitz(body, chest, scale, { tail: tailColor, brows } = {}) {
   const g = new THREE.Group();
-  const rig = new THREE.Group();          // tudo o que balança ao andar
+  const rig = new THREE.Group();          // corpo + cabeça + cauda (inclina ao sentar/deitar)
   g.add(rig);
   const mb = mat(body);
   const mc = mat(chest);
@@ -2185,28 +2194,33 @@ function buildSpitz(body, chest, scale) {
   petMesh(head, SPH, mc, 0.10, -0.03, 0, 0.06, 0.04, 0.045);
   petMesh(head, SPH, matEye, 0.16, -0.02, 0, 0.018, 0.018, 0.018);
   const legs = [];
+  const eyes = [];
+  const ears = [];
   [-1, 1].forEach(sd => {
     const ear = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.09, 10), mb);
     ear.position.set(-0.02, 0.11, sd * 0.055);
     head.add(ear);
-    petMesh(head, SPH, matEye, 0.07, 0.03, sd * 0.045, 0.014, 0.014, 0.014);
+    ears.push(ear);
+    eyes.push(petMesh(head, SPH, matEye, 0.07, 0.03, sd * 0.045, 0.014, 0.014, 0.014));
+    if (brows) petMesh(head, SPH, mat(brows), 0.075, 0.062, sd * 0.042, 0.012, 0.008, 0.012);
     legs.push(addLeg(g, mc, 0.12, sd * 0.08, 0.15, 0.15, 0.03));
     legs.push(addLeg(g, mc, -0.12, sd * 0.08, 0.15, 0.15, 0.03));
   });
   const tail = new THREE.Group();
   tail.position.set(-0.2, 0.36, 0);
-  const tailMesh = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.045, 8, 16, Math.PI * 1.4), mb);
+  const tailMesh = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.045, 8, 16, Math.PI * 1.4), tailColor ? mat(tailColor) : mb);
   tailMesh.rotation.set(0, Math.PI / 2, 0.6);
   tailMesh.position.y = 0.04;
   tail.add(tailMesh);
   rig.add(tail);
   addBlob(g, 0.62, 0.42);
   g.scale.setScalar(scale);
-  g.userData = { legs, tail, rig, head, stride: 14 };
+  g.userData = { legs, eyes, ears, tail, rig, head, stride: 14, sitDrop: 0.03, lieDrop: 0.075, legR: 0.03, dog: true };
   return g;
 }
-// Persa (Simba amarelo, Snow branco/preto): corpo redondo, cara achatada, cauda farta
-function buildPersian(base, patch) {
+// Persa (Simba creme-alaranjado; Snow branca com manchas pretas e laranja): corpo redondo, cara
+// achatada, cauda farta
+function buildPersian(base, patch, spots) {
   const g = new THREE.Group();
   const rig = new THREE.Group();
   g.add(rig);
@@ -2220,13 +2234,23 @@ function buildPersian(base, patch) {
   petMesh(head, SPH, mp, 0, 0, 0, 0.11, 0.105, 0.115);
   petMesh(head, SPH, mb, 0.08, -0.02, 0, 0.04, 0.035, 0.05);
   petMesh(head, SPH, matEye, 0.105, -0.02, 0, 0.012, 0.012, 0.012);
+  if (spots) {                                       // manchas laranja (tricolor)
+    const ms = mat(spots);
+    petMesh(head, SPH, ms, 0.0, 0.05, 0.06, 0.06, 0.05, 0.05);
+    petMesh(rig, SPH, ms, -0.02, 0.27, -0.06, 0.09, 0.04, 0.07);
+    petMesh(rig, SPH, ms, -0.12, 0.24, 0.07, 0.06, 0.04, 0.05);
+  }
   const legs = [];
+  const eyes = [];
+  const ears = [];
+  const matIris = new THREE.MeshStandardMaterial({ color: 0xc58a2c, roughness: 0.3 });
   [-1, 1].forEach(sd => {
     const ear = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.05, 8), mp);
     ear.position.set(-0.02, 0.10, sd * 0.06);
     ear.rotation.x = sd * 0.35;
     head.add(ear);
-    petMesh(head, SPH, new THREE.MeshStandardMaterial({ color: 0xc58a2c, roughness: 0.3 }), 0.08, 0.02, sd * 0.04, 0.014, 0.014, 0.014);
+    ears.push(ear);
+    eyes.push(petMesh(head, SPH, matIris, 0.08, 0.02, sd * 0.04, 0.014, 0.014, 0.014));
     legs.push(addLeg(g, mb, 0.09, sd * 0.07, 0.09, 0.09, 0.028));
     legs.push(addLeg(g, mb, -0.09, sd * 0.07, 0.09, 0.09, 0.028));
   });
@@ -2235,14 +2259,14 @@ function buildPersian(base, patch) {
   petMesh(tail, SPH, mp, -0.08, 0.02, 0, 0.13, 0.05, 0.05);
   rig.add(tail);
   addBlob(g, 0.5, 0.34);
-  g.userData = { legs, tail, rig, head, stride: 11 };
+  g.userData = { legs, eyes, ears, tail, rig, head, stride: 11, sitDrop: 0.015, lieDrop: 0.04, legR: 0.028, dog: false };
   return g;
 }
 const PET_MODELS = {
-  lucky: () => buildSpitz(0xe2ad5c, 0xf3dfb8, 1.0),
-  vicky: () => buildSpitz(0x221f20, 0x3a3536, 0.68),
-  simba: () => buildPersian(0xe9bd6c),
-  snow: () => buildPersian(0xf4f4f2, 0x2a2828)
+  lucky: () => buildSpitz(0xdca25e, 0xf3e2c4, 1.0, { tail: 0xf4ead8 }),
+  vicky: () => buildSpitz(0x1c1a1b, 0xb5793e, 0.68, { brows: 0xc4884a }),
+  simba: () => buildPersian(0xe6b880, 0xd9a065),
+  snow: () => buildPersian(0xf6f4f0, 0x3a3638, 0xd99a5a)
 };
 const petRt = {};   // estado de animação por animal
 PETS.forEach(p => {
@@ -2252,20 +2276,101 @@ PETS.forEach(p => {
   a.add(m);
   a.rotation.y = Math.random() * Math.PI * 2;
   petAnchors[p.id] = a;
-  petRt[p.id] = { model: m, walk: null, wagUntil: 0, phase: Math.random() * 6 };
+  m.userData.legs.forEach(l => { l.userData.hip = l.position.y; });
+  petRt[p.id] = { model: m, route: [], seg: null, pose: 'stand', act: null, actUntil: 0, actSide: 1, run: false, phase: Math.random() * 6 };
   sceneObjects[`pet_${p.id}`] = { mesh: a };
 });
 
-// ---- Andar (animação procedural, independente da taxa de frames) ----
-const PLACE_RADIUS = { jardimA: 1.0, jardimB: 0.8, jardimC: 0.7 };
-function walkTo(id, x, z, speed = 0.55) {
+// ---- Movimento: rotas por pontos de passagem, com a escada entre pisos ----
+// A escada é reta e empilhada: em cada piso sobe da frente (z 3,39) para trás (z -0,75), encostada à
+// empena (x -3,05 … -1,98). Quem sobe sai no piso de cima junto ao topo e dá a volta pelo corredor.
+const PET_FLOOR_Y = { 1: 0.13, 2: 0.15, 3: 0.15 };
+const STAIR_X = -2.5;
+const NAV = {
+  hub: { 1: [-1.9, 4.3], 2: [-1.5, 3.95], 3: [-0.9, -1.3] },
+  // do piso f para f+1: pé e 1.º degrau (piso f), último degrau e patamar (piso f+1), passagens no piso f+1
+  up: {
+    1: { foot: [STAIR_X, 3.8], bottom: [STAIR_X, 3.42], edge: [STAIR_X, -0.8], top: [STAIR_X, -1.15], after: [[-1.5, -1.15]] },
+    2: { foot: [STAIR_X, 3.85], bottom: [STAIR_X, 3.42], edge: [STAIR_X, -0.8], top: [STAIR_X, -1.2], after: [] }
+  }
+};
+const PLACE_RADIUS = { jardimA: 1.0, jardimB: 0.8, jardimC: 0.7, corredor3: 0.25, suite: 0.4 };
+const petFloor = id => [1, 2, 3].find(f => floorGroups[f] === petAnchors[id].parent) ?? 1;
+const petVisible = id => !!petAnchors[id].parent?.visible;
+const petMoving = id => !!(petRt[id].seg || petRt[id].route.length);
+
+function petRoute(fromKey, toKey, end) {
+  const A = PLACES[fromKey];
+  const B = PLACES[toKey];
+  const fa = Number(A.floor);
+  const fb = Number(B.floor);
+  const wp = (f, [x, z], extra) => ({ f, x, z, y: PET_FLOOR_Y[f], ...extra });
+  const out = [];
+  (A.via || []).slice().reverse().forEach(q => out.push(wp(fa, q)));
+  if (fa !== fb) {
+    out.push(wp(fa, NAV.hub[fa]));
+    for (let f = fa; f !== fb; f += fa < fb ? 1 : -1) {
+      if (fa < fb) {
+        const st = NAV.up[f];
+        out.push(wp(f, st.foot), wp(f, st.bottom), wp(f + 1, st.edge, { stairs: true }), wp(f + 1, st.top));
+        st.after.forEach(q => out.push(wp(f + 1, q)));
+        out.push(wp(f + 1, NAV.hub[f + 1]));
+      } else {
+        const st = NAV.up[f - 1];
+        st.after.slice().reverse().forEach(q => out.push(wp(f, q)));
+        out.push(wp(f, st.top), wp(f, st.edge), wp(f - 1, st.bottom, { stairs: true }), wp(f - 1, st.foot));
+        out.push(wp(f - 1, NAV.hub[f - 1]));
+      }
+    }
+  }
+  (B.via || []).forEach(q => out.push(wp(fb, q)));
+  out.push({ f: fb, x: end[0], y: B.pos[1], z: end[1] });
+  return out;
+}
+// manda o animal seguir pontos (cada um no seu piso); speed em m/s
+function followRoute(id, pts, speed, run = false) {
+  const rt = petRt[id];
+  rt.route = pts.map(q => ({ ...q, speed }));
+  rt.seg = null;
+  rt.run = run;
+  rt.pose = 'stand';
+  rt.act = null;
+  requestRender();
+}
+function walkTo(id, x, z, speed = 0.55, run = false) {
+  const f = petFloor(id);
+  followRoute(id, [{ f, x, z, y: petAnchors[id].position.y }], speed, run);
+}
+// salta para o fim da rota (piso escondido: ninguém vê o caminho)
+function finishRoute(id) {
+  const rt = petRt[id];
+  const last = rt.route[rt.route.length - 1] || rt.seg?.w;
+  rt.route = [];
+  rt.seg = null;
+  if (last) setPetAt(id, last.f, last.x, last.y, last.z);
+}
+function setPetAt(id, f, x, y, z) {
   const a = petAnchors[id];
-  const from = new THREE.Vector2(a.position.x, a.position.z);
-  const to = new THREE.Vector2(x, z);
+  const fg = floorGroups[f];
+  if (a.parent !== fg) {
+    fg.add(a);
+    setUnitAlpha(a, 1, 0, true);   // larga o desvanecimento do piso de onde veio; o novo, se estiver a meio, reaplica-o
+  }
+  a.position.set(x, y, z);
+}
+function startSeg(id, now) {
+  const rt = petRt[id];
+  const a = petAnchors[id];
+  const w = rt.route.shift();
+  const cf = petFloor(id);
+  const to = new THREE.Vector3(w.x, w.y + (w.f - cf) * FH, w.z);   // destino nas coordenadas do piso atual
+  const from = a.position.clone();
+  const flat = Math.hypot(to.x - from.x, to.z - from.z);
   const dist = from.distanceTo(to);
-  if (dist < 0.05) return;
-  a.rotation.y = Math.atan2(-(to.y - from.y), to.x - from.x);   // o modelo olha para +x
-  petRt[id].walk = { from, to, t0: performance.now(), dur: (dist / speed) * 1000 };
+  if (flat > 0.02) a.rotation.y = Math.atan2(-(to.z - from.z), to.x - from.x);   // o modelo olha para +x
+  const slope = flat > 0.02 ? Math.atan2(to.y - from.y, flat) : 0;
+  const speed = w.stairs ? Math.min(w.speed, 0.5) : w.speed;
+  rt.seg = { from, to, w, t0: now, dur: Math.max(60, (dist / speed) * 1000), slope, stairs: !!w.stairs };
 }
 function randomSpot(id) {
   const key = petLoc[id];
@@ -2275,18 +2380,54 @@ function randomSpot(id) {
   const d = r * (0.35 + Math.random() * 0.65);
   return [c[0] + Math.cos(ang) * d, c[2] + Math.sin(ang) * d];
 }
-const petVisible = id => !!petAnchors[id].parent?.visible;
-// de vez em quando um animal visível dá uns passos ou abana a cauda
-function petWanderTick() {
-  if (document.hidden) return;
-  const idle = PETS.filter(p => petVisible(p.id) && !petRt[p.id].walk);
-  if (!idle.length) return;
-  const p = idle[Math.floor(Math.random() * idle.length)];
-  if (Math.random() < 0.7) walkTo(p.id, ...randomSpot(p.id), p.species === 'cão' ? 0.6 : 0.4);
-  else petRt[p.id].wagUntil = performance.now() + 1600;
+
+// ---- Comportamentos: de vez em quando um animal visível faz alguma coisa ----
+// poses que ficam (stand/sit/lie/sleep) e ações curtas (sniff/look/wag/groom/stretch/bark)
+const PET_ACTS = {
+  cão: [['walk', 28], ['sit', 14], ['lie', 9], ['sniff', 13], ['look', 10], ['wag', 9], ['stretch', 5], ['zoomies', 6], ['bark', 6]],
+  gato: [['walk', 14], ['sit', 14], ['lie', 18], ['sleep', 10], ['groom', 20], ['look', 14], ['stretch', 8], ['tail', 8]]
+};
+const ACT_MS = { sniff: 2600, look: 2200, wag: 1800, groom: 3600, stretch: 1700, bark: 1300, tail: 2600 };
+function pick(list) {
+  let r = Math.random() * list.reduce((t, [, w]) => t + w, 0);
+  return list.find(([, w]) => (r -= w) < 0)[0];
+}
+function petDo(id, what) {
+  const p = PETS.find(q => q.id === id);
+  const rt = petRt[id];
+  const now = performance.now();
+  if (what === 'walk') return walkTo(id, ...randomSpot(id), p.species === 'cão' ? 0.6 : 0.4);
+  if (what === 'zoomies') {                           // corridinha às voltas
+    const f = petFloor(id);
+    const pts = [0, 1, 2, 3].map(() => { const [x, z] = randomSpot(id); return { f, x, z, y: petAnchors[id].position.y }; });
+    return followRoute(id, pts, id === 'lucky' ? 1.7 : 1.2, true);
+  }
+  if (['sit', 'lie', 'sleep'].includes(what)) { rt.pose = what; rt.act = null; }
+  else {
+    if (what === 'groom' || what === 'tail') rt.pose = rt.pose === 'stand' ? 'sit' : rt.pose;
+    if (what !== 'tail' && what !== 'wag' && what !== 'look' && rt.pose !== 'stand' && what !== 'groom') rt.pose = 'stand';
+    rt.act = what;
+    rt.actUntil = now + ACT_MS[what];
+    rt.actSide = Math.random() < 0.5 ? -1 : 1;
+  }
   requestRender();
 }
-setInterval(petWanderTick, 15000);
+function petWanderTick() {
+  if (document.hidden) return;
+  const idle = PETS.filter(p => petVisible(p.id) && !petMoving(p.id) && !(petRt[p.id].act && performance.now() < petRt[p.id].actUntil));
+  if (!idle.length) return;
+  const p = idle[Math.floor(Math.random() * idle.length)];
+  const rt = petRt[p.id];
+  if (isNight(simHour()) && !petsFast) {               // de noite dormem quase sempre
+    if (rt.pose !== 'sleep' && Math.random() < 0.6) return petDo(p.id, 'sleep');
+    if (Math.random() < 0.85) return;
+  }
+  if (rt.pose === 'sleep' && Math.random() < 0.6) return;   // não acorda à primeira
+  let acts = PET_ACTS[p.species];
+  if (p.id !== 'lucky') acts = acts.filter(([a]) => a !== 'bark');
+  petDo(p.id, pick(acts));
+}
+setInterval(petWanderTick, 4000);
 
 const smooth01 = x => x * x * (3 - 2 * x);
 // ---------------------------------------------------------------------------
@@ -2403,62 +2544,129 @@ function updatePets(dt, now) {
   PETS.forEach(p => {
     const rt = petRt[p.id];
     const a = petAnchors[p.id];
-    const u = rt.model.userData;
-    if (!petVisible(p.id)) { rt.walk = null; return; }
+    const m = rt.model;
+    const u = m.userData;
+    if (!petVisible(p.id)) { if (petMoving(p.id)) finishRoute(p.id); return; }
+    // --- deslocação ---
     let walking = false;
-    if (rt.walk) {
-      const w = rt.walk;
-      const k = Math.min(1, (now - w.t0) / w.dur);
-      const e = smooth01(k);
-      a.position.x = w.from.x + (w.to.x - w.from.x) * e;
-      a.position.z = w.from.y + (w.to.y - w.from.y) * e;
-      walking = k < 1;
-      if (!walking) rt.walk = null;
+    if (!rt.seg && rt.route.length) startSeg(p.id, now);
+    if (rt.seg) {
+      const sg = rt.seg;
+      const k = Math.min(1, (now - sg.t0) / sg.dur);
+      a.position.lerpVectors(sg.from, sg.to, k);
+      if (sg.stairs) a.position.y += Math.abs(Math.sin(k * 15 * Math.PI)) * 0.035;   // degrau a degrau
+      walking = true;
+      if (k >= 1) {
+        const w = sg.w;
+        if (w.f !== petFloor(p.id)) setPetAt(p.id, w.f, w.x, w.y, w.z);
+        rt.seg = null;
+        if (!rt.route.length) {
+          walking = false;
+          rt.run = false;
+          if (isNight(simHour()) && !petsFast) rt.pose = 'sleep';
+          else if (Math.random() < 0.35) rt.pose = p.species === 'gato' && Math.random() < 0.5 ? 'lie' : 'sit';
+        } else startSeg(p.id, now);
+      }
     }
-    const wag = now < rt.wagUntil;
-    if (walking || wag) {
-      rt.phase += dt * u.stride;
-      active = true;
-    }
+    const act = rt.act && now < rt.actUntil ? rt.act : null;
+    if (rt.act && !act) rt.act = null;
+    const pose = walking ? 'stand' : rt.pose;
+    if (walking || act) { rt.phase += dt * u.stride * (rt.run ? 1.7 : 1); active = true; }
+    // --- alvos da pose ---
     const s = walking ? Math.sin(rt.phase) : 0;
-    u.legs.forEach((leg, i) => { leg.rotation.z = THREE.MathUtils.damp(leg.rotation.z, (i % 2 ? s : -s) * 0.55, 18, dt); });
-    u.rig.position.y = THREE.MathUtils.damp(u.rig.position.y, walking ? Math.abs(Math.sin(rt.phase)) * 0.018 : 0, 18, dt);
-    u.head.rotation.z = THREE.MathUtils.damp(u.head.rotation.z, walking ? Math.sin(rt.phase * 0.5) * 0.06 : 0, 10, dt);
-    u.tail.rotation.x = THREE.MathUtils.damp(u.tail.rotation.x, walking || wag ? Math.sin(now * 0.018) * 0.5 : 0, 14, dt);
-    if (!walking && !wag && Math.abs(u.tail.rotation.x) + Math.abs(u.legs[0].rotation.z) > 0.01) active = true;   // a assentar
+    const amp = rt.run ? 0.9 : 0.55;
+    let rigY = walking ? Math.abs(Math.sin(rt.phase)) * (rt.run ? 0.045 : 0.018) : 0;
+    let rigRz = 0;
+    let headRz = walking ? Math.sin(rt.phase * 0.5) * 0.06 : 0;
+    let headRy = 0;
+    let legF = 0; let legB = 0; let legDrop = 0;
+    let eyeY = 1;
+    if (pose === 'sit') { rigRz = 0.42; rigY = -u.sitDrop; legB = 1.25; legF = -0.05; }
+    if (pose === 'lie' || pose === 'sleep') { rigY = -u.lieDrop; legF = 1.45; legB = -1.45; legDrop = 1; }
+    if (pose === 'sleep') { headRz = -0.32; headRy = 0.45; eyeY = 0.15; }
+    let tailX = walking ? Math.sin(now * (rt.run ? 0.03 : 0.018)) * 0.5 : 0;
+    let tailY = 0;
+    if (act === 'sniff') { headRz = -0.5 + Math.sin(now * 0.025) * 0.07; tailX = Math.sin(now * 0.02) * 0.3; }
+    if (act === 'look') headRy = 0.75 * rt.actSide;
+    if (act === 'wag') { tailX = Math.sin(now * 0.035) * 0.7; headRz = 0.12; }
+    if (act === 'bark') { headRz = 0.25 + Math.abs(Math.sin(now * 0.025)) * 0.18; tailX = Math.sin(now * 0.03) * 0.4; }
+    if (act === 'groom') { headRz = -0.55 + Math.sin(now * 0.012) * 0.12; headRy = 0.5 * rt.actSide; }
+    if (act === 'tail') tailY = Math.sin(now * 0.006) * 0.45;
+    if (act === 'stretch') { rigRz = -0.32; rigY = -0.02; legF = 0.75; legB = -0.1; headRz = 0.2; }
+    if (!u.dog && !walking && !act && pose !== 'sleep') tailY = 0;
+    // --- aplica com amortecimento (e vê se ainda se mexe) ---
+    let diff = 0;
+    const dmp = (o, key, target, l = 10) => { const v = THREE.MathUtils.damp(o[key], target, l, dt); diff += Math.abs(target - v); o[key] = v; };
+    dmp(u.rig.position, 'y', rigY, 14);
+    dmp(u.rig.rotation, 'z', rigRz, 8);
+    dmp(u.head.rotation, 'z', headRz, 10);
+    dmp(u.head.rotation, 'y', headRy, 6);
+    dmp(u.tail.rotation, 'x', tailX, 14);
+    dmp(u.tail.rotation, 'y', tailY, 8);
+    dmp(m.rotation, 'z', rt.seg ? rt.seg.slope : 0, 10);
+    u.legs.forEach((leg, i) => {
+      const front = i % 2 === 0;
+      const gait = (i === 0 || i === 3 ? s : -s) * amp;          // trote: pares em diagonal
+      dmp(leg.rotation, 'z', walking ? gait : front ? legF : legB, walking ? 18 : 9);
+      dmp(leg.position, 'y', legDrop ? u.legR + 0.005 : leg.userData.hip, 9);
+    });
+    u.eyes.forEach(e => dmp(e.scale, 'y', 0.014 * eyeY, 12));
+    if (diff > 0.003) active = true;
   });
   return active;
 }
 
 let petLoc = petsAt(simHour());
+function petEnd(id, key) {                             // lugar final (lado a lado se partilham o sítio)
+  const pl = PLACES[key];
+  const same = PETS.filter(q => petLoc[q.id] === key);
+  const k = same.findIndex(q => q.id === id);
+  return [pl.pos[0] + k * 0.5, pl.pos[2]];
+}
+let petsHold = false;                                   // domoPets.hold(): o horário deixa de os mudar (testes)
 function placePets(initial = false) {
+  if (petsHold && !initial) return;
   const prevLoc = petLoc;
   petLoc = petsAt(simHour());
+  PETS.forEach(p => { if (!initial && petMoving(p.id)) petLoc[p.id] = prevLoc[p.id]; });   // a meio do caminho: espera que chegue
   PETS.forEach(p => {
-    const pl = PLACES[petLoc[p.id]];
-    const a = petAnchors[p.id];
-    const fg = floorGroups[Number(pl.floor)];
-    const same = PETS.filter(q => petLoc[q.id] === petLoc[p.id]);
-    const k = same.findIndex(q => q.id === p.id);
-    const tx = pl.pos[0] + k * 0.5;
-    const tz = pl.pos[2];
-    if (!initial && a.parent === fg && prevLoc[p.id] !== petLoc[p.id] && petVisible(p.id)) {
-      walkTo(p.id, tx, tz, p.species === 'cão' ? 0.75 : 0.5);   // muda de sítio a andar
+    const key = petLoc[p.id];
+    const pl = PLACES[key];
+    const end = petEnd(p.id, key);
+    const moved = prevLoc[p.id] !== key;
+    if (!initial && moved && petVisible(p.id)) {        // muda de sítio a andar (a Vicky usa a escada)
+      followRoute(p.id, petRoute(prevLoc[p.id], key, end), p.species === 'cão' ? 0.75 : 0.5);
       return;
     }
-    if (a.parent !== fg) {
-      fg.add(a);
-      setUnitAlpha(a, 1, 0, true);   // larga o desvanecimento do piso de onde veio; o novo, se estiver a meio, reaplica-o
-    }
-    a.position.set(tx, pl.pos[1], tz);
+    if (!initial && !moved) return;
+    petRt[p.id].route = [];
+    petRt[p.id].seg = null;
+    setPetAt(p.id, Number(pl.floor), end[0], pl.pos[1], end[1]);
+    if (isNight(simHour()) && !petsFast) petRt[p.id].pose = 'sleep';
   });
 }
+// para testar à mão na consola: domoPets.go('vicky', 'suite') · domoPets.act('lucky', 'zoomies')
+window.domoPets = {
+  go(id, key, speed = 0.75) {
+    if (!PLACES[key]) return Object.keys(PLACES);
+    if (petMoving(id)) finishRoute(id);
+    const from = petLoc[id];
+    petLoc = { ...petLoc, [id]: key };
+    if (petVisible(id)) followRoute(id, petRoute(from, key, petEnd(id, key)), speed);
+    else setPetAt(id, Number(PLACES[key].floor), ...(([x, z]) => [x, PLACES[key].pos[1], z])(petEnd(id, key)));
+    return key;
+  },
+  act: (id, what) => petDo(id, what),
+  focus: id => focusPet(id),
+  hold: (on = true) => { petsHold = on; },
+  where: () => Object.fromEntries(PETS.map(p => [p.id, { place: petLoc[p.id], floor: petFloor(p.id), moving: petMoving(p.id), pose: petRt[p.id].pose, y: +petAnchors[p.id].position.y.toFixed(2), vis: petVisible(p.id), route: petRt[p.id].route.length }]))
+};
 
 // Etiquetas dos animais no 3D
 PETS.forEach(p => {
   const L = {
     id: `pet-${p.id}`, key: `pet_${p.id}`, pet: true, icon: 'i-paw', pointDy: p.species === 'cão' ? 0.42 : 0.3, dy: 0.75,
-    get floors() { return ['all', PLACES[petLoc[p.id]].floor]; },
+    get floors() { return ['all', String(petFloor(p.id))]; },
     text: () => `<b>${p.name}</b>`
   };
   const el = document.createElement('button');
@@ -2473,9 +2681,9 @@ PETS.forEach(p => {
 
 function focusPet(id) {
   closePets();
-  const pl = PLACES[petLoc[id]];
-  const D = goToFloor(pl.floor);
-  const t = new THREE.Vector3(...pl.pos).add(new THREE.Vector3(0, 0.3 + (FLOOR_Y_ALL[Number(pl.floor)] ?? 0), 0));
+  const f = petFloor(id);
+  const D = goToFloor(String(f));
+  const t = petAnchors[id].position.clone().add(new THREE.Vector3(0, 0.3 + (FLOOR_Y_ALL[f] ?? 0), 0));
   flyTo(t.clone().add(new THREE.Vector3(-3.0, 3.0, 4.0)), t, false, D || null);
 }
 
@@ -2492,7 +2700,7 @@ function renderPets() {
       <span class="pet-ava" style="background:${p.color};color:${p.ink || '#23261f'}">${p.name[0]}<span class="sp"><svg><use href="#i-paw"/></svg></span></span>
       <span>
         <div class="pet-name">${p.name}</div>
-        <div class="pet-loc"><span class="dot"></span>${pl.label}</div>
+        <div class="pet-loc"><span class="dot"></span>${petMoving(p.id) ? `A ir para: ${pl.label}` : pl.label}</div>
         <div class="pet-meta">${p.breed ? `${p.breed} · ` : ''}${meta} · há ${Math.round(since * 60)} min</div>
       </span>
     </button>`;
