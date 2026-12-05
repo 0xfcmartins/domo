@@ -22,7 +22,8 @@
       "quick": true,
       "hold": true,
       "planned": true,
-      "stVirtual": true
+      "stVirtual": true,
+      "secure": true
     },
     "porta_entrada": {
       "name": "Porta de Entrada",

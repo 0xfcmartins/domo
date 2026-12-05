@@ -1,12 +1,13 @@
 {
   "name": "domus-moradia-t3xl-3d",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Dashboard 3D local (Domus Glass UI + Three.js) para Moradia T3XL em Valongo",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20.0.0"
   }
 }

@@ -316,7 +316,11 @@ async function syncBackend() {
     updateAll();
 
     const ev = new EventSource('/api/events');
+    // o EventSource volta a ligar sozinho; até lá o tablet mostra que está sem servidor e não envia comandos
+    ev.onerror = () => { if (backendOnline) { backendOnline = false; updateAll(); } };
+    ev.onopen = () => { if (!backendOnline) { backendOnline = true; updateAll(); } };
     ev.onmessage = (msg) => {
+      backendOnline = true;
       const prev = state;
       state = JSON.parse(msg.data);
       laundryNotices(prev, state);
@@ -389,9 +393,10 @@ function toggleDevice(key) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ state: want })
-  }).then(r => r.ok, () => false).then(ok => {
+  }).then(async r => (r.ok ? { ok: true } : { ok: false, ...(await r.json().catch(() => ({}))) }), () => ({ ok: false, detail: 'sem ligação ao servidor' })).then(({ ok, error, detail }) => {
     const cur = state.devices[key];             // o SSE pode ter trocado o objeto entretanto
     if (!ok && cur && cur.state === want) { setDeviceState(cur, !want); updateAll(); }
+    if (!ok) toast(`${dev.name}: ${detail || error || 'o comando falhou'}`, 'i-wifi', true);
     return ok;
   });
 }
@@ -462,7 +467,7 @@ window.runScene = async (sceneName) => {
   let st = null;
   if (!DEMO) {
     try {
-      const r = await fetch(`/api/scene/${sceneName}`, { method: 'POST' });
+      const r = await fetch(`/api/scene/${sceneName}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
       st = { ok: r.ok, ...(await r.json().catch(() => ({}))) };
     } catch { st = { ok: false, detail: 'sem ligação ao servidor' }; }
   }
@@ -3425,3 +3430,19 @@ window.addEventListener('resize', () => {
   requestRender();
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) requestRender(); });
+
+// ---------------------------------------------------------------------------
+// Tablet de parede: ecrã sempre ligado enquanto o dashboard está à vista (Wake Lock; volta a pedir
+// quando o separador regressa ao primeiro plano)
+// ---------------------------------------------------------------------------
+let wakeLock = null;
+async function keepAwake() {
+  if (!('wakeLock' in navigator) || document.hidden || wakeLock) return;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => { wakeLock = null; });
+  } catch { /* sem permissão (ex.: sem HTTPS fora de localhost) — o modo quiosque trata disso */ }
+}
+document.addEventListener('visibilitychange', keepAwake);
+document.addEventListener('pointerdown', keepAwake, { once: true });
+keepAwake();

@@ -191,3 +191,16 @@ A qualidade gráfica e a oclusão ambiente do PC ficam só no browser do PC; as 
 
 - Ligar as entidades reais no `/admin` quando o HA estiver a correr (a ponte está testada contra um HA simulado).
 - Cenas do SmartThings via `scene.*` do HA; energia real (Fox-ESS / contador) e deteção de animais (Frigate).
+
+## Produção
+
+- **Segurança na LAN:** os pedidos que mudam alguma coisa (`POST /api/*`) têm de ser JSON e, se o browser
+  indicar a origem, da própria casa — uma página de outro site aberta num telemóvel da casa não consegue
+  abrir a porta. A porta e o portão (`secure`) nunca alternam às cegas: exigem `state: true/false`.
+  Os ganchos (`/api/hook/…`) usam o token próprio. O PIN do `/admin` (`ADMIN_PIN`) é comparado em tempo constante.
+- **Robustez:** um erro numa rota devolve 500 e fica no registo do `/admin`; o servidor não cai.
+  Corpos JSON limitados a 64 KB.
+- **Saúde:** `GET /api/health` (usado pelo `HEALTHCHECK` do Docker).
+- **Tablet:** instalável em ecrã inteiro (`manifest.webmanifest`, ícones em `public/icons/`), ecrã sempre
+  ligado (Wake Lock) e indicador de ligação quando o servidor cai (o tablet volta a ligar sozinho).
+- **Testes:** `npm test` arranca o servidor com configuração temporária, sem HA nem SmartThings.

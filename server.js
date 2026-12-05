@@ -80,11 +80,13 @@ Object.entries(local.hooks || {}).forEach(([k, h]) => {
   applyHook(k, h.value);
   if (h.phaseSince) store.devices[k].phaseSince = h.phaseSince;
 });
-function tokenOk(given) {
-  const a = Buffer.from(String(given));
-  const b = Buffer.from(local.hookToken);
+function safeEq(given, secret) {
+  const a = Buffer.from(String(given ?? ''));
+  const b = Buffer.from(String(secret));
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
+const tokenOk = given => safeEq(given, local.hookToken);
+const pinOk = req => !process.env.ADMIN_PIN || safeEq(req.headers['x-admin-pin'], process.env.ADMIN_PIN);
 
 // Registo curto de eventos (mostrado no /admin)
 const eventLog = [];
@@ -133,6 +135,7 @@ const MIME_TYPES = {
   '.css': 'text/css; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json',
   '.glb': 'model/gltf-binary',
   '.gltf': 'model/gltf+json',
   '.png': 'image/png',
@@ -328,19 +331,61 @@ async function dispatchHardwareCommand(id, dev) {
   throw new Error('sem ligação de controlo (liga-o no /admin ao Home Assistant ou à SmartThings)');
 }
 
+// corpo JSON com limite (64 KB); um pedido estragado dá {} e nunca deita o servidor abaixo
+const BODY_MAX = 64 * 1024;
 function readJsonBody(req) {
   return new Promise((resolve) => {
     let body = '';
-    req.on('data', chunk => (body += chunk));
-    req.on('end', () => {
-      try { resolve(body ? JSON.parse(body) : {}); }
-      catch { resolve({}); }
+    let done = false;
+    const end = v => { if (!done) { done = true; resolve(v); } };
+    req.on('data', chunk => {
+      body += chunk;
+      if (body.length > BODY_MAX) { end({}); req.destroy(); }
     });
+    req.on('end', () => {
+      try { end(body ? JSON.parse(body) : {}); } catch { end({}); }
+    });
+    req.on('error', () => end({}));
   });
 }
 
+// Pedidos que mudam alguma coisa: só JSON (obriga o browser a pedir licença antes de um pedido vindo
+// de outro site) e, se o browser disser a origem, tem de ser esta casa. Os ganchos têm token próprio.
+function crossSiteBlocked(req, url) {
+  if (req.method !== 'POST' || !url.pathname.startsWith('/api/') || url.pathname.startsWith('/api/hook/')) return null;
+  const origin = req.headers.origin;
+  if (origin) {
+    let host = null;
+    try { host = new URL(origin).host; } catch { /* origem inválida */ }
+    if (host !== req.headers.host) return 'origem não autorizada';
+  }
+  if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return 'pedido tem de ser JSON';
+  return null;
+}
+
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host}`);
+  try {
+    await handle(req, res);
+  } catch (err) {                                  // um erro numa rota nunca deita o servidor abaixo
+    console.error('[pedido]', req.method, req.url, err);
+    logEvent('erro', `${req.method} ${req.url?.split('?')[0]}: ${err.message}`);
+    if (!res.headersSent) json(res, 500, { error: 'Erro interno', detail: err.message });
+    else res.end();
+  }
+});
+process.on('unhandledRejection', err => { console.error('[unhandledRejection]', err); });
+process.on('uncaughtException', err => { console.error('[uncaughtException]', err); });
+
+async function handle(req, res) {
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+
+  const blocked = crossSiteBlocked(req, url);
+  if (blocked) return json(res, 403, { error: 'Pedido recusado', detail: blocked });
+
+  // Estado do serviço (Docker HEALTHCHECK, monitorização)
+  if (req.method === 'GET' && url.pathname === '/api/health') {
+    return json(res, 200, { ok: true, uptimeS: Math.round((Date.now() - startedAt) / 1000), ha: !!ha.status?.connected, smartthings: !!stweb.connected });
+  }
 
   // API: Meteorologia (IPMA, previsão diária). Cache de 30 min no Pi — o tablet não precisa de internet.
   if (req.method === 'GET' && url.pathname === '/api/weather') {
@@ -396,6 +441,10 @@ const server = http.createServer(async (req, res) => {
       return res.end(JSON.stringify({ error: 'Sem controlo', detail: `${dev.name}: ${why}` }));
     }
     const body = await readJsonBody(req);
+    if ((dev.type === 'lock' || dev.secure) && typeof body.state !== 'boolean') {   // porta e portão: nunca às cegas
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'Indica o estado pretendido', detail: 'state: true/false' }));
+    }
     const prev = { state: dev.state, powerW: dev.powerW };
     dev.state = typeof body.state === 'boolean' ? body.state : !dev.state;
     try {
@@ -506,7 +555,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, headers);
     fs.createReadStream(filePath).pipe(res);
   });
-});
+}
 
 // ---------------------------------------------------------------------------
 // API do /admin. Leitura livre na LAN; alterações pedem o PIN se ADMIN_PIN estiver definido (.env)
@@ -540,7 +589,7 @@ async function handleAdmin(req, res, url) {
       return json(res, 200, { local: pub, baseKeys: [...BASE_KEYS], types: TYPES, floors: FLOORS });
     }
     if (route === 'hooks') {                      // URLs prontos a copiar para o Web Requestor
-      if (process.env.ADMIN_PIN && req.headers['x-admin-pin'] !== process.env.ADMIN_PIN) return json(res, 401, { error: 'PIN errado' });
+      if (!pinOk(req)) return json(res, 401, { error: 'PIN errado' });
       const shown = d => d.type === 'laundry' ? hookValues(d)
         : [...({ lock: ['locked', 'unlocked'], blind: ['open', 'closed'], curtain: ['open', 'closed'], camera: ['motion', 'clear'] }[d.type] || ['on', 'off']), 'offline', 'online'];
       const devices = Object.entries(store.devices).map(([k, d]) => ({ key: k, name: d.name, type: d.type, values: shown(d) }));
@@ -561,7 +610,7 @@ async function handleAdmin(req, res, url) {
     return json(res, 404, { error: 'rota desconhecida' });
   }
   if (req.method !== 'POST') return json(res, 405, { error: 'método não suportado' });
-  if (process.env.ADMIN_PIN && req.headers['x-admin-pin'] !== process.env.ADMIN_PIN) return json(res, 401, { error: 'PIN errado' });
+  if (!pinOk(req)) return json(res, 401, { error: 'PIN errado' });
   const body = await readJsonBody(req);
   const key = String(body.key || '');
   const ok = () => {
