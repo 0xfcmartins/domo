@@ -195,7 +195,7 @@ function syncDevice(key) {
   [m.entity, m.powerEntity, m.tempEntity].filter(Boolean).forEach(id => { const st = ha.states.get(id); if (st) applyEntityState(id, st); });
 }
 ha.on('state', (id, st) => { applyEntityState(id, st); broadcastSoon(); });
-ha.on('connected', () => { logEvent('ha', 'ligado ao Home Assistant'); broadcastSoon(); });
+ha.on('connected', () => { logEvent('ha', 'ligado ao Home Assistant'); broadcastSoon(); setTimeout(() => pushStToHa(true), 1000); });
 ha.on('disconnected', () => { logEvent('ha', 'ligação ao Home Assistant perdida'); broadcastSoon(); });
 ha.start();
 
@@ -226,8 +226,53 @@ function applySt() {
     dev.source = 'smartthings-web';
   });
 }
-stweb.on('update', () => { applySt(); broadcastSoon(); });
-stweb.on('connected', () => { logEvent('st', `SmartThings web ligada (${stweb.devices.size} aparelhos)`); broadcastSoon(); });
+stweb.on('update', () => { applySt(); broadcastSoon(); pushStToHa(); });
+
+// O HA fica com tudo: cada aparelho lido da SmartThings web vira uma entidade sensor.smartthings_* no
+// HA (POST /api/states; o HA esquece-as ao reiniciar e o Domo volta a enviá-las quando se liga).
+// Só espelho de leitura, para automações e histórico no HA; não aceita comandos.
+const ST_PRIMARY = ['washerOperatingState.machineState', 'dryerOperatingState.machineState', 'lock.lock', 'garageDoorControl.door',
+  'windowShade.windowShade', 'robotCleanerOperatingState.operatingState', 'switch.switch', 'motionSensor.motion',
+  'contactSensor.contact', 'presenceSensor.presence', 'powerMeter.power', 'temperatureMeasurement.temperature'];
+const haPushed = new Map();                          // entity_id -> JSON enviado (só envia o que mudou)
+const slug = x => String(x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40);
+function stHaEntities() {
+  const links = stLinks();
+  const out = [];
+  stweb.devices.forEach((d, id) => {
+    if (!d.name || d.name === id) return;            // aparelhos sem nome (ex.: telemóvel como presença)
+    const key = links.get(id);
+    const dev = key ? store.devices[key] : null;
+    const caps = Object.fromEntries(Object.entries(d.caps).filter(([, v]) => v === null || typeof v !== 'object'));
+    const pk = ST_PRIMARY.find(k => d.caps[k] != null);
+    let state = dev?.type === 'laundry' ? dev.phase : (pk ? String(d.caps[pk]) : 'unknown');
+    if (d.health === 'OFFLINE') state = 'unavailable';
+    const attributes = {
+      friendly_name: `${d.name} (SmartThings)`, smartthings_device_id: id, source: 'domo-smartthings-web',
+      ...(key ? { domo_key: key } : {}),
+      ...(pk === 'powerMeter.power' ? { unit_of_measurement: 'W', device_class: 'power', state_class: 'measurement' } : {}),
+      ...(pk === 'temperatureMeasurement.temperature' ? { unit_of_measurement: '°C', device_class: 'temperature' } : {}),
+      ...(dev?.type === 'laundry' && dev.endsAt ? { ends_at: dev.endsAt } : {}),
+      ...caps
+    };
+    out.push([`sensor.smartthings_${slug(d.name)}`, { state, attributes }]);
+  });
+  return out;
+}
+let pushing = false;
+async function pushStToHa(force = false) {
+  if (!ha.status.connected || !stweb.connected || pushing) return;
+  pushing = true;
+  try {
+    for (const [id, body] of stHaEntities()) {
+      const sig = JSON.stringify(body);
+      if (!force && haPushed.get(id) === sig) continue;
+      try { await ha.rest('POST', `/api/states/${id}`, body); haPushed.set(id, sig); }
+      catch (err) { logEvent('erro', `HA ${id}: ${err.message}`); break; }
+    }
+  } finally { pushing = false; }
+}
+stweb.on('connected', () => { logEvent('st', `SmartThings web ligada (${stweb.devices.size} aparelhos)`); broadcastSoon(); pushStToHa(true); });
 stweb.on('disconnected', err => { logEvent('st', `SmartThings web: ${err.message}`); broadcastSoon(); });
 stweb.start();
 
