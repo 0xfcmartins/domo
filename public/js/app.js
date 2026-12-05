@@ -1490,7 +1490,7 @@ let lastMotion = 0;
 let lastFrameT = performance.now();
 let ambientSway = null;
 const _swayV = new THREE.Vector3();
-let petFrame = false;
+let petFrame = 0;
 function animate() {
   requestAnimationFrame(animate);
   // tempo real entre frames: as animações têm a mesma velocidade a 30 ou a 60 fps
@@ -1557,10 +1557,10 @@ function animate() {
     requestRender(1);
   }
 
-  // só os animais a mexer: chega desenhar a 30 fps
+  // só os animais a mexer: chega desenhar a 20 fps (a imagem parada leva AO em resolução total)
   if (petsActive && !wxActive && !devActive && !fly && !floorAnim && !controlsActive && !damping && !moving && !ambient) {
-    petFrame = !petFrame;
-    if (petFrame) return;
+    petFrame = (petFrame + 1) % 3;
+    if (petFrame !== 0) return;
   }
   // no modo ambiente a rotação desenha a 20 fps (1 em cada 3 frames)
   if (ambient && !fly && !floorAnim) {
@@ -2464,7 +2464,7 @@ function petWanderTick() {
   if (p.id !== 'lucky') acts = acts.filter(([a]) => a !== 'bark');
   petDo(p.id, pick(acts));
 }
-setInterval(petWanderTick, 4000);
+setInterval(petWanderTick, 6500);              // um animal de cada vez, de ~6 em ~6 s (poupa GPU no tablet)
 
 const smooth01 = x => x * x * (3 - 2 * x);
 // ---------------------------------------------------------------------------
@@ -3488,6 +3488,7 @@ var sheetDrag = false;                                // enquanto se arrasta um 
 var sheetAnchor = null;                               // ponto do aparelho no ecrã (vem do ciclo das etiquetas)
 var sheetLink = null;
 const fmtNum = v => (typeof v === 'number' ? v.toLocaleString('pt-PT', { maximumFractionDigits: 1 }) : v);
+window.addEventListener('resize', () => { document.getElementById('dev-sheet')._sz = null; });
 function openSheet(key) {
   sheetKey = key;
   sheetSig = '';
@@ -3516,8 +3517,8 @@ function placeSheet() {
       if (_lv.z < 1 && Math.abs(_lv.x) < 1.05 && Math.abs(_lv.y) < 1.05) a = { x: (_lv.x * 0.5 + 0.5) * window.innerWidth, y: (-_lv.y * 0.5 + 0.5) * window.innerHeight };
     }
   }
-  const sw = el.offsetWidth;
-  const sh = el.offsetHeight;
+  if (!el._sz) el._sz = [el.offsetWidth, el.offsetHeight];   // medido uma vez por conteúdo, não a cada frame
+  const [sw, sh] = el._sz;
   let x;
   let y;
   if (a) {
@@ -3571,6 +3572,7 @@ function renderSheet() {
     inp.addEventListener('change', () => { sheetDrag = false; sendSheet(c.cap, c.cmd, Number(inp.value)); });
   });
   body.querySelectorAll('button[data-cmd]').forEach(b => b.addEventListener('click', () => sendSheet(d.st.controls[b.dataset.i].cap, b.dataset.cmd)));
+  document.getElementById('dev-sheet')._sz = null;
   placeSheet();
   body.querySelectorAll('button[data-val]').forEach(b => b.addEventListener('click', () => {
     const c = d.st.controls[b.dataset.i];
