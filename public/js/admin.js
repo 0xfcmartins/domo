@@ -63,9 +63,9 @@ function stateText(d) {
 const ACTION = {
   blind: d => (d.state ? 'Fechar' : 'Abrir'), curtain: d => (d.state ? 'Fechar' : 'Abrir'),
   lock: d => (d.state ? 'Destrancar' : 'Trancar'), charger: d => (d.state ? 'Pausar' : 'Retomar'),
-  vacuum: d => (d.state ? 'Para a base' : 'Aspirar')
+  vacuum: d => (d.state ? 'Para a base' : 'Aspirar'), laundry: d => (d.phase === 'paused' ? 'Retomar' : 'Pausar')
 };
-const canControl = d => !d.planned && !d.offline && !READONLY.has(d.type) && d.readOnly === false;
+const canControl = d => !d.planned && !d.offline && (!READONLY.has(d.type) || d.type === 'laundry') && d.readOnly === false;
 async function command(key) {
   const d = store.devices[key];
   if (!canControl(d)) return;
@@ -157,7 +157,7 @@ function energyNow() {
   const load = real.filter(d => d.type !== 'solar').reduce((a, d) => a + (d.powerW || 0), 0);
   return { solarW: solar, loadW: load, hasSolar: real.some(d => d.type === 'solar'), hasLoad: real.some(d => d.type !== 'solar' && d.powerW != null) };
 }
-const LINK_TAG = { ha: '<span class="tag ha">HA</span>', smartthings: '<span class="tag">SmartThings · leitura</span>', gancho: '<span class="tag">rotinas · leitura</span>' };
+const LINK_TAG = { ha: '<span class="tag ha">HA</span>', smartthings: '<span class="tag">SmartThings</span>', gancho: '<span class="tag">rotinas · leitura</span>' };
 function energyToday() {
   const prof = simulateDay(new Date(), { ipmaType: weather?.days?.[0]?.type ?? null });
   return { prof, now: nowSnapshot(prof) };

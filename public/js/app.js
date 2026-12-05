@@ -368,7 +368,7 @@ function laundryNotices(prev, next) {
     }
   });
 }
-function canControl(dev) { return !!dev && !dev.offline && !dev.planned && !READONLY.has(dev.type) && (DEMO || dev.readOnly === false); }
+function canControl(dev) { return !!dev && !dev.offline && !dev.planned && (!READONLY.has(dev.type) || dev.type === 'laundry') && (DEMO ? !READONLY.has(dev.type) : dev.readOnly === false); }
 
 function setDeviceState(dev, on) {
   dev.state = on;
@@ -896,7 +896,8 @@ const CTL_LABEL = {
   blind: d => (d.state ? 'Fechar' : 'Abrir'),
   lock: d => (d.state ? 'Destrancar' : 'Trancar'),
   charger: d => (d.state ? 'Pausar' : 'Retomar'),
-  vacuum: d => (d.state ? 'Para a base' : 'Aspirar')
+  vacuum: d => (d.state ? 'Para a base' : 'Aspirar'),
+  laundry: d => (d.phase === 'paused' ? 'Retomar' : 'Pausar')
 };
 function setDevice(key, want) {
   const d = state.devices[key];
@@ -916,7 +917,7 @@ function deviceTile(key, d) {
   else if (d.offline) top = '<span class="dev-badge warn">Offline</span>';
   else if (TOGGLE_TYPES.has(d.type) && ctl) top = '<button class="toggle ctl-toggle" aria-label="Ligar/desligar"></button>';
   else if (d.type === 'camera') bottom = '<button class="ctl-pill" data-act="view"><svg><use href="#i-cam"/></svg>Ver</button>';
-  else if (d.type === 'laundry') bottom = '<button class="ctl-pill" data-act="st"><svg><use href="#i-arrow"/></svg>Abrir SmartThings</button>';
+  else if (d.type === 'laundry') bottom = `${ctl ? '<button class="ctl-pill" data-act="main"><span class="ctl-txt"></span></button>' : ''}<button class="ctl-pill" data-act="st"><svg><use href="#i-arrow"/></svg>Abrir SmartThings</button>`;
   else if (d.type === 'curtain' && ctl) bottom = '<div class="ctl-seg"><button data-act="open">Abrir</button><button data-act="close">Fechar</button></div>';
   else if (CTL_LABEL[d.type] && ctl) {
     bottom = `<button class="ctl-pill${d.hold ? ' hold' : ''}" data-act="main">${d.hold ? '<svg class="ctl-ring" viewBox="0 0 64 64"><circle cx="32" cy="32" r="29" pathLength="100"/></svg>' : ''}<span class="ctl-txt"></span></button>`;

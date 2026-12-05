@@ -11,7 +11,7 @@ try {
   });
 } catch { /* sem .env */ }
 const { HomeAssistant, entityToDevice, deviceToService, suggestType, laundryFromPower } = require('./lib/ha');
-const { SmartThingsWeb, stToDevice } = require('./lib/stweb');
+const { SmartThingsWeb, stToDevice, stCommandFor } = require('./lib/stweb');
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -171,11 +171,15 @@ function broadcastSoon() {                      // vários eventos do HA seguido
 // De onde vem cada dispositivo: 'ha' (estado e comandos), 'smartthings' (só leitura, sessão web),
 // 'gancho' (só leitura, rotinas) ou null = "sem ligação" (o dashboard não inventa estados)
 function refreshLinks() {
-  const st = new Set(stLinks().values());
+  const links = stLinks();
+  const stOf = new Map([...links].map(([id, k]) => [k, id]));
   Object.entries(store.devices).forEach(([k, d]) => {
-    d.link = local.map[k]?.entity ? 'ha' : st.has(k) ? 'smartthings' : local.hooks?.[k] ? 'gancho' : null;
+    d.link = local.map[k]?.entity ? 'ha' : stOf.has(k) ? 'smartthings' : local.hooks?.[k] ? 'gancho' : null;
     d.planned = !!(d.plannedCfg ?? d.planned) && !d.link;
-    d.readOnly = d.link !== 'ha' || READONLY_TYPES.includes(d.type);
+    const stCtl = d.link === 'smartthings' && !!stCommandFor(d, stweb.devices.get(stOf.get(k)), true);
+    // a máquina da roupa só aceita pausar/retomar a meio de um ciclo (arrancar é na própria máquina/app)
+    const laundryCtl = d.type === 'laundry' && stCtl && ['washing', 'drying', 'running', 'paused'].includes(d.phase);
+    d.readOnly = !(d.link === 'ha' || (stCtl && (d.type !== 'laundry' ? !READONLY_TYPES.includes(d.type) : laundryCtl)));
   });
 }
 function broadcastState() {
@@ -312,8 +316,16 @@ async function dispatchHardwareCommand(id, dev) {
     await ha.callService(...svc);
     return;
   }
-  // sem HA não há caminho de comando (a SmartThings web e os ganchos são só leitura)
-  throw new Error('sem ligação de controlo (liga-o a uma entidade do Home Assistant no /admin)');
+  // SmartThings web: o mesmo comando que a página my.smartthings.com envia
+  const stId = [...stLinks()].find(([, k]) => k === id)?.[0];
+  if (stId) {
+    const cmds = stCommandFor(dev, stweb.devices.get(stId), dev.type === 'laundry' ? dev.phase === 'paused' : dev.state);
+    if (!cmds) throw new Error('este aparelho não tem comando disponível pela SmartThings');
+    await stweb.command(stId, cmds);
+    logEvent('st', `${id} → ${cmds[0].capability}.${cmds[0].command}`);
+    return;
+  }
+  throw new Error('sem ligação de controlo (liga-o no /admin ao Home Assistant ou à SmartThings)');
 }
 
 function readJsonBody(req) {
@@ -371,13 +383,13 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(404, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: 'Dispositivo não encontrado' }));
     }
-    if (dev.planned || dev.offline || READONLY_TYPES.includes(dev.type)) {
+    if (dev.planned || dev.offline || (READONLY_TYPES.includes(dev.type) && dev.type !== 'laundry')) {
       res.writeHead(409, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: 'Dispositivo sem controlo (planeado, offline ou só leitura)' }));
     }
-    if (!local.map[id]?.entity) {                 // só o HA executa comandos; o resto é só leitura
-      refreshLinks();
-      const why = dev.link === 'smartthings' ? 'vem da SmartThings só em leitura — usa a app SmartThings'
+    refreshLinks();
+    if (dev.readOnly) {                           // HA ou SmartThings com comando conhecido; o resto é só leitura
+      const why = dev.link === 'smartthings' ? 'não tem comando disponível pela SmartThings — usa a app SmartThings'
         : dev.link === 'gancho' ? 'só recebe o estado pelas rotinas SmartThings — usa a app'
         : 'ainda sem ligação — liga-o a uma entidade do Home Assistant no /admin';
       res.writeHead(409, { 'Content-Type': 'application/json' });

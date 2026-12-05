@@ -63,10 +63,12 @@ A máquina mostra a fase (a lavar / a secar / pronta + hora) e o cartão abre a 
 
 Testes sem mexer na configuração do servidor real: `CONFIG_DIR=/tmp/x ST_SESSION=/tmp/x/s.json PORT=3011 node server.js`.
 
-### SmartThings web (`lib/stweb.js`, uso pessoal, só leitura)
+### SmartThings web (`lib/stweb.js`, uso pessoal)
 
 Alternativa aos ganchos: o servidor usa a sessão da versão web (my.smartthings.com) — a mesma ligação
-socket.io da página — para ler todos os aparelhos e receber os eventos em tempo real. Sem comandos.
+socket.io da página — para ler todos os aparelhos, receber os eventos em tempo real e **enviar comandos**
+(trancar/destrancar, abrir/fechar portão e cortinas, ligar/desligar, aspirador, pausar/retomar a máquina),
+exatamente como a página my.smartthings.com faz. Nos cartões, um aparelho SmartThings comporta-se como um do HA.
 1. `node scripts/st-login.js` abre um Chrome; inicias sessão à mão (2FA incluído). Os cookies ficam em
    `config/st-profile/session.json` (0600, fora do git). A palavra-passe não é guardada.
 2. Reinicia o servidor (ou `/admin` → SmartThings → **Voltar a ligar**). Os aparelhos ligam-se aos do
@@ -106,8 +108,8 @@ grava lá `settings.json`. Sem permissão de escrita, as definições do tablet 
   etiquetas flutuantes presas ao 3D, meteorologia IPMA (via servidor, cache 30 min).
 - **Modo ambiente** (proteção de ecrã) após 3 min sem toques: relógio + widgets; à noite fica parado e escuro.
 - **Sem dados inventados:** cada dispositivo mostra de onde vem o estado — **HA** (estado e comandos),
-  **SmartThings** (sessão web, só leitura), **rotinas** (ganchos, só leitura) — ou **Sem ligação**.
-  Só os ligados ao HA aceitam comandos. Clima e energia mostram "—" / "sem dados" até haver sensores.
+  **SmartThings** (sessão web, estado e comandos), **rotinas** (ganchos, só leitura) — ou **Sem ligação**.
+  Aceitam comandos os ligados ao HA ou à SmartThings. Clima e energia mostram "—" / "sem dados" até haver sensores.
 - **Dispositivos:** os que estão na SmartThings e os **planeados** (máquinas, TVs, Xiaomi, luzes, AC, estores,
   bateria, tomadas) — estes só aparecem no `/admin`; um planeado que ganha ligação (HA, SmartThings pelo
   nome ou gancho) passa sozinho para o tablet.
