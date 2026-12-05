@@ -22,7 +22,8 @@ let state = {
     bomba_calor_aqs: { name: 'Bomba Calor AQS Ecoforest', room: 'Lavandaria',     floor: '2',    type: 'heater',  state: true,  powerW: 0, tempC: 53.5, quick: true },
     camara_petcare:  { name: 'Câmara Pet Care',           room: 'Lavandaria',     floor: '2',    type: 'camera',  state: false, powerW: 0 },
     petkit:          { name: 'Petkit Pura Max 2',         room: 'Lavandaria',     floor: '2',    type: 'switch',  state: true,  powerW: 0 },
-    maquina_roupa:   { name: 'Máquina Bespoke AI', short: 'Roupa', room: 'Lavandaria', floor: '2',  type: 'laundry', state: false, phase: 'idle', powerW: 0 },
+    maquina_roupa:   { name: 'Máquina de Lavar Bespoke AI', short: 'Lavar', room: 'Lavandaria', floor: '2', type: 'laundry', state: false, phase: 'idle', powerW: 0 },
+    maquina_secar:   { name: 'Máquina de Secar Samsung', short: 'Secar', room: 'Lavandaria', floor: '2',    type: 'laundry', state: false, phase: 'idle', powerW: 0 },
     cortina_sala:    { name: 'Living Room Curtain',       room: 'Sala / Cozinha', floor: '2',    type: 'curtain', state: true,  powerW: 0, offline: true },
     roborock:        { name: 'Roborock Qrevo ProX',       room: 'Sala / Cozinha', floor: '2',    type: 'vacuum',  state: false, powerW: 0, offline: true },
     smart_hub:       { name: 'Smart Home Hub',            room: 'Sala / Cozinha', floor: '2',    type: 'hub',     state: false, powerW: 0, offline: true },
@@ -393,7 +394,7 @@ function laundryNotices(prev, next) {
   if (!prev?.devices || !next?.devices) return;
   Object.entries(next.devices).forEach(([k, d]) => {
     if (d.type === 'laundry' && d.phase === 'done' && prev.devices[k] && prev.devices[k].phase !== 'done') {
-      toast(`${d.short || d.name}: ciclo terminado`, 'i-washer');
+      toast(`${d.name}: ciclo terminado`, 'i-washer');
     }
   });
 }
@@ -1078,7 +1079,7 @@ function bindHold(el, onDone, key, focus = false) {
 }
 
 // Acesso rápido: dispositivos reais marcados "quick" (config/devices.json)
-const QUICK_NAME = { lock: 'Porta', blind: 'Portão', charger: 'Carro', heater: 'Água quente', laundry: 'Roupa' };
+const QUICK_NAME = { lock: 'Porta', blind: 'Portão', charger: 'Carro', heater: 'Água quente' };
 const QUICK_VERB = {
   lock: d => (d.state ? 'destrancar' : 'trancar'),
   blind: d => (d.state ? 'fechar' : 'abrir')

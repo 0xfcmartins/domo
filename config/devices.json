@@ -93,8 +93,20 @@
       "deviceId": ""
     },
     "maquina_roupa": {
-      "name": "Máquina Bespoke AI",
-      "short": "Roupa",
+      "name": "Máquina de Lavar Bespoke AI",
+      "short": "Lavar",
+      "room": "Lavandaria",
+      "floor": "2",
+      "type": "laundry",
+      "state": false,
+      "phase": "idle",
+      "powerW": 0,
+      "driver": "smartthings",
+      "deviceId": ""
+    },
+    "maquina_secar": {
+      "name": "Máquina de Secar Samsung",
+      "short": "Secar",
       "room": "Lavandaria",
       "floor": "2",
       "type": "laundry",
