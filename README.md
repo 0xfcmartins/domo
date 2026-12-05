@@ -29,7 +29,8 @@ abrem com um toque longo de 2 s no relógio.
 
 ## Instalar no servidor de casa (Docker)
 
-Home Assistant (ponte para o SmartThings e restantes integrações) + Domo, no mesmo PC:
+O **Home Assistant é o cérebro**: cada aparelho entra pela integração própria do HA (local sempre que possível);
+o SmartThings fica só como ponte para os produtos que não tiverem alternativa. Home Assistant + Domo, no mesmo PC:
 
 ```bash
 git clone https://github.com/0xfcmartins/domo.git && cd domo
@@ -38,15 +39,17 @@ docker compose up -d
 ```
 
 1. Abrir `http://<IP-do-servidor>:8123`, criar a conta do Home Assistant.
-2. Adicionar a integração **SmartThings** (pede uma vez um token pessoal de 24 h em
-   account.smartthings.com/tokens, que serve só para instalar a app OAuth na tua conta).
+2. Adicionar as integrações dos aparelhos diretamente no HA: Wi-Fi (Tapo, Shelly, Wallbox, Fox-ESS…) pela
+   integração da marca; Zigbee/Z-Wave com um adaptador USB (ZHA / Zigbee2MQTT / Z-Wave JS).
+   **SmartThings só se for preciso** para algum produto: desde 15/12/2026 a integração exige o
+   *API Developer Plan* pago da Samsung (~4,99 $/mês) e um token pessoal com os escopos de *Applications*.
 3. No HA: perfil → Segurança → **Token de acesso de longa duração** → copiar para `HA_TOKEN` no `.env`.
 4. `docker compose up -d domo` e abrir o tablet em `http://<IP-do-servidor>:3000`.
 5. Em `http://<IP-do-servidor>:3000/admin` → **Home Assistant**: confirmar "ligado", depois em
    **Dispositivos** escolher a entidade de cada dispositivo (ex.: `cover.portao` → Portão da Garagem),
    ou **Importar** entidades novas (ficam no tablet, sem posição no 3D).
 
-Documentação oficial: [integração SmartThings](https://www.home-assistant.io/integrations/smartthings/) ·
+Documentação oficial: [integrações do HA](https://www.home-assistant.io/integrations/) · [ZHA](https://www.home-assistant.io/integrations/zha/) · [integração SmartThings](https://www.home-assistant.io/integrations/smartthings/) ·
 [tokens de longa duração](https://developers.home-assistant.io/docs/auth_api/#long-lived-access-token).
 
 ### Como funciona a ponte HA (`lib/ha.js`)

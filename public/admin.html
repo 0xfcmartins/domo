@@ -84,18 +84,18 @@
 
     <!-- HOME ASSISTANT -->
     <section id="v-ha" class="view" hidden>
-      <header><h1>Home Assistant</h1><p>O HA liga ao SmartThings (e Shelly, Tapo, Wallbox…). Este dashboard lê as entidades do HA e envia comandos por ele.</p></header>
+      <header><h1>Home Assistant</h1><p>O HA é o cérebro: liga diretamente aos aparelhos (Tapo, Shelly, Wallbox, Zigbee…) e, só quando preciso, ao SmartThings. Este dashboard lê as entidades do HA e envia comandos por ele.</p></header>
       <div class="grid2">
         <div class="card"><h2>Ligação</h2><div id="ha-status"></div></div>
         <div class="card"><h2>Como ligar</h2>
           <ol class="steps">
             <li>Arranca o HA: <code>docker compose up -d homeassistant</code> → <code>http://&lt;servidor&gt;:8123</code>.</li>
-            <li>No HA, adiciona a integração <b>SmartThings</b> (Definições → Dispositivos e serviços → Adicionar integração) e inicia sessão com a conta Samsung.</li>
+            <li>No HA (Definições → Dispositivos e serviços → Adicionar integração), adiciona a integração de cada marca: Wi-Fi diretamente; Zigbee/Z-Wave com um adaptador USB (ZHA / Z-Wave JS). <b>SmartThings</b> só para o que não tiver alternativa — exige o plano pago da API da Samsung.</li>
             <li>No teu perfil do HA → Segurança → cria um <b>token de acesso de longa duração</b>.</li>
             <li>No <code>.env</code> deste servidor: <code>HA_URL=http://localhost:8123</code> e <code>HA_TOKEN=…</code>; reinicia o servidor.</li>
             <li>Aqui em baixo, <b>liga</b> cada entidade a um dispositivo do 3D, ou <b>importa</b> entidades novas.</li>
           </ol>
-          <p class="muted small">Documentação: <a href="https://www.home-assistant.io/integrations/smartthings/" target="_blank">integração SmartThings</a> · <a href="https://developers.home-assistant.io/docs/auth_api/#long-lived-access-token" target="_blank">tokens de longa duração</a></p>
+          <p class="muted small">Documentação: <a href="https://www.home-assistant.io/integrations/" target="_blank">integrações do HA</a> · <a href="https://www.home-assistant.io/integrations/zha/" target="_blank">ZHA (Zigbee)</a> · <a href="https://www.home-assistant.io/integrations/smartthings/" target="_blank">SmartThings</a> · <a href="https://developers.home-assistant.io/docs/auth_api/#long-lived-access-token" target="_blank">tokens de longa duração</a></p>
         </div>
       </div>
       <div class="toolbar">
