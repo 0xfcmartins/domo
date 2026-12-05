@@ -81,16 +81,14 @@
       "room": "Sala / Cozinha",
       "floor": "2",
       "type": "curtain",
-      "planned": true,
-      "stVirtual": true
+      "planned": true
     },
     "roborock": {
       "name": "Roborock Qrevo ProX",
       "room": "Sala / Cozinha",
       "floor": "2",
       "type": "vacuum",
-      "planned": true,
-      "stVirtual": true
+      "planned": true
     },
     "smart_hub": {
       "name": "Smart Home Hub",
@@ -103,16 +101,14 @@
       "room": "Suite",
       "floor": "3",
       "type": "curtain",
-      "planned": true,
-      "stVirtual": true
+      "planned": true
     },
     "led_painel_tv": {
       "name": "Ambient Light TV",
       "room": "Suite",
       "floor": "3",
       "type": "light",
-      "planned": true,
-      "stVirtual": true
+      "planned": true
     },
     "solar_fv": {
       "name": "Solar Fotovoltaico",

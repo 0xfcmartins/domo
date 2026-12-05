@@ -412,6 +412,23 @@ const server = http.createServer(async (req, res) => {
     return res.end(JSON.stringify({ id, device: dev }));
   }
 
+  // API: cenas — corre a cena com o mesmo nome na SmartThings (Em casa, Cinema Suite, Sala)
+  if (req.method === 'POST' && url.pathname.startsWith('/api/scene/')) {
+    const key = url.pathname.replace('/api/scene/', '');
+    const want = { em_casa: 'em casa', cinema_suite: 'cinema suite', sala: 'sala' }[key];
+    const sc = want && (stweb.scenes || []).find(x => x.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim() === want);
+    const send = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+    if (!sc) return send(404, { error: 'Cena não encontrada na SmartThings', detail: stweb.connected ? 'cria uma cena com este nome na app' : 'SmartThings web desligada' });
+    try {
+      await stweb.runScene(sc.id);
+      logEvent('st', `cena «${sc.name}» executada`);
+      return send(200, { ok: true, scene: sc.name, devices: sc.devices.length });
+    } catch (err) {
+      logEvent('erro', `cena ${sc.name}: ${err.message}`);
+      return send(502, { error: 'A cena não correu', detail: err.message });
+    }
+  }
+
   // API: Temperatura alvo climatização
   if (req.method === 'POST' && url.pathname === '/api/climate') {
     const body = await readJsonBody(req);

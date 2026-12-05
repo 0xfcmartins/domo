@@ -455,12 +455,23 @@ const SCENE_DEVICES = {
   cinema_suite: ['estore_suite', 'luz_suite', 'led_painel_tv', 'ac_suite'],
   sala: ['sanca_sala', 'candeeiro_ilha', 'estore_sala']
 };
-window.runScene = (sceneName) => {
-  sceneActions(sceneName);
-  const did = (SCENE_DEVICES[sceneName] ?? []).some(k => canControl(state.devices[k]));
+window.runScene = async (sceneName) => {
   const name = SCENE_NAMES[sceneName] ?? sceneName;
-  // enquanto as luzes e os estores estão por instalar, a cena só mostra a divisão: o aviso diz isso
-  toast(did ? `Cena «${name}»` : `Cena «${name}»: sem dispositivos instalados, só a vista`, did ? 'i-check' : 'i-layers');
+  sceneFocus(sceneName);
+  // a cena corre na SmartThings (a mesma da app); se lá não existir, o tablet liga o que controla
+  let st = null;
+  if (!DEMO) {
+    try {
+      const r = await fetch(`/api/scene/${sceneName}`, { method: 'POST' });
+      st = { ok: r.ok, ...(await r.json().catch(() => ({}))) };
+    } catch { st = { ok: false, detail: 'sem ligação ao servidor' }; }
+  }
+  if (st?.ok) toast(`Cena «${name}» executada na SmartThings`, 'i-check');
+  else {
+    sceneActions(sceneName);
+    const did = (SCENE_DEVICES[sceneName] ?? []).some(k => canControl(state.devices[k]));
+    toast(did ? `Cena «${name}»` : `Cena «${name}»: ${st?.detail || 'sem dispositivos instalados'}`, did ? 'i-check' : 'i-layers');
+  }
   const btn = document.querySelector(`.scene[onclick*="'${sceneName}'"]`);
   if (btn) {
     btn.classList.remove('ran');
@@ -474,19 +485,20 @@ function sceneSet(k, want) {
   const d = state.devices[k];
   if (canControl(d) && !!d.state !== want) toggleDevice(k);
 }
+function sceneFocus(sceneName) {
+  if (sceneName === 'em_casa') selectFloor('all');
+  else if (sceneName === 'cinema_suite') { selectFloor('3'); focusPoint('3', [-0.4, 0.6, 5.0], [-1.5, 6.5, 7.5]); }
+  else if (sceneName === 'sala') focusPoint('2', [0.9, 0.6, 4.6], [-4.0, 6.0, 7.5]);
+}
 function sceneActions(sceneName) {
   if (sceneName === 'em_casa') {
-    selectFloor('all');
     SCENE_DEVICES.em_casa.forEach(k => sceneSet(k, true));
   } else if (sceneName === 'cinema_suite') {
-    selectFloor('3');
     sceneSet('estore_suite', false);
     sceneSet('luz_suite', false);
     sceneSet('led_painel_tv', true);
     sceneSet('ac_suite', true);
-    focusPoint('3', [-0.4, 0.6, 5.0], [-1.5, 6.5, 7.5]);
   } else if (sceneName === 'sala') {
-    focusPoint('2', [0.9, 0.6, 4.6], [-4.0, 6.0, 7.5]);
     sceneSet('sanca_sala', true);
     sceneSet('candeeiro_ilha', true);
     sceneSet('estore_sala', true);
