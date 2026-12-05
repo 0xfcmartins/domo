@@ -108,8 +108,9 @@ grava lá `settings.json`. Sem permissão de escrita, as definições do tablet 
 - **Sem dados inventados:** cada dispositivo mostra de onde vem o estado — **HA** (estado e comandos),
   **SmartThings** (sessão web, só leitura), **rotinas** (ganchos, só leitura) — ou **Sem ligação**.
   Só os ligados ao HA aceitam comandos. Clima e energia mostram "—" / "sem dados" até haver sensores.
-- **Dispositivos:** os que estão na SmartThings, os comprados por ligar (máquinas, TVs, Xiaomi) e os
-  **planeados** (luzes, AC, estores, bateria, tomadas) — estes só aparecem no `/admin`, nunca no tablet.
+- **Dispositivos:** os que estão na SmartThings e os **planeados** (máquinas, TVs, Xiaomi, luzes, AC, estores,
+  bateria, tomadas) — estes só aparecem no `/admin`; um planeado que ganha ligação (HA, SmartThings pelo
+  nome ou gancho) passa sozinho para o tablet.
 - **Acesso rápido:** os dispositivos com `"quick": true` em `config/devices.json`. Os que têm
   `"hold": true` (porta e portão) pedem um toque longo, com anel de progresso.
 

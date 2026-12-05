@@ -1232,7 +1232,7 @@ function updateAll() {
   // Energia
   const e = state.energy;
   document.getElementById('energy-kwh').textContent = e.todayKwh == null ? '—' : e.todayKwh.toFixed(1);
-  document.getElementById('solar-kw').textContent = kw((e.solarKw ?? 0) * 1000);
+  document.getElementById('solar-kw').textContent = e.solarKw == null ? '—' : kw(e.solarKw * 1000);
   if (OPERATOR) drawEnergyChart();
 
   // Dispositivos do piso ativo: reais primeiro, "planeados" numa secção à parte
@@ -1243,7 +1243,7 @@ function updateAll() {
     if (solar) solar.genW = Math.round(energySim.snap.solarW);
     e.simulated = true;
   }
-  if (solar) e.solarKw = (solar.genW ?? 0) / 1000;
+  if (solar) e.solarKw = (solar.link || energySim) && solar.genW != null && !solar.offline ? solar.genW / 1000 : null;
   let loadW = 0;                                     // soma do que os dispositivos medem (sem base inventada)
   devs.forEach(([, d]) => { if (!d.planned && !d.offline) loadW += d.powerW || 0; });
   if (energySim) loadW = Math.round(energySim.snap.loadW);
@@ -1286,8 +1286,9 @@ function updateAll() {
   if (car) document.getElementById('car-kw').textContent = kw(car.powerW || 0);
   document.getElementById('dev-count').textContent = `${shown}`;
   document.getElementById('chip-on').textContent = `${onCount} ativo${onCount === 1 ? '' : 's'}`;
-  document.getElementById('load-w').textContent = `${loadW} W`;
-  document.getElementById('solar-kw').textContent = kw((e.solarKw ?? 0) * 1000);
+  const measured = energySim || devs.some(([, d]) => !d.offline && d.link && d.powerW != null && d.type !== 'solar');
+  document.getElementById('load-w').textContent = measured ? `${loadW} W` : '—';
+  document.getElementById('solar-kw').textContent = e.solarKw == null ? '—' : kw(e.solarKw * 1000);
   document.getElementById('conn-status').classList.toggle('offline', !backendOnline);
   updateLabelContent();
   requestRender();
@@ -1302,7 +1303,7 @@ const LABELS = [
   { id: 'wallbox', key: 'wallbox_eqe', floors: ['1'], icon: 'i-plug', text: d => `<b>Wallbox</b><span>${d.state ? kw(d.powerW || 0) : 'Parado'}</span>` },
   { id: 'porta', key: 'porta_entrada', floors: ['all', '1'], icon: 'i-lock', text: d => `<b>Porta</b><span>${d.state ? 'Trancada' : 'Destrancada'}</span>`, on: d => d.state },
   { id: 'aqs', key: 'bomba_calor_aqs', floors: ['2'], icon: 'i-heat', text: d => `<b>AQS</b><span>${d.tempC == null ? '—' : `${d.tempC.toFixed(1).replace('.', ',')} °C`}</span>` },
-  { id: 'sala', key: 'cortina_sala', floors: ['all', '2'], icon: 'i-sofa', text: () => `<b>Sala</b><span>${state.climate.indoorTemp?.toFixed(1) ?? '--'}°</span>` },
+  { id: 'sala', key: 'cortina_sala', floors: ['all', '2'], icon: 'i-sofa', text: () => `<b>Sala</b><span>${state.climate.indoorTemp == null ? '—' : `${state.climate.indoorTemp.toFixed(1)}°`}</span>` },
   { id: 'suite', key: 'cortina_suite', floors: ['3'], icon: 'i-curtain', text: d => `<b>Suíte</b><span>${d.offline ? 'cortina offline' : d.state ? 'cortina aberta' : 'cortina fechada'}</span>` }
 ];
 const labelLayer = document.getElementById('labels');
@@ -1805,11 +1806,12 @@ function updateAmbientText() {
   const loadW = Object.values(state.devices).reduce((a, d) => a + (d.planned || d.offline ? 0 : d.powerW || 0), 0);
   const solarW = (e.solarKw ?? 0) * 1000;
   document.getElementById('w-en-kwh').textContent = e.todayKwh == null ? '—' : e.todayKwh.toFixed(1);
-  document.getElementById('w-en-solar').textContent = `${(solarW / 1000).toFixed(2)} kW`;
-  document.getElementById('w-en-load').textContent = `${(loadW / 1000).toFixed(2)} kW`;
+  const noSolar = e.solarKw == null;
+  document.getElementById('w-en-solar').textContent = noSolar ? '—' : `${(solarW / 1000).toFixed(2)} kW`;
+  document.getElementById('w-en-load').textContent = loadW ? `${(loadW / 1000).toFixed(2)} kW` : '—';
   const cover = loadW > 0 ? Math.min(100, Math.round(solarW / loadW * 100)) : 0;
   document.getElementById('w-en-bar').style.width = `${cover}%`;
-  document.getElementById('w-en-note').textContent = solarW >= loadW ? `Solar cobre o consumo · excedente ${((solarW - loadW) / 1000).toFixed(2)} kW` : `Solar cobre ${cover}% do consumo`;
+  document.getElementById('w-en-note').textContent = noSolar ? 'sem dados de energia' : solarW >= loadW ? `Solar cobre o consumo · excedente ${((solarW - loadW) / 1000).toFixed(2)} kW` : `Solar cobre ${cover}% do consumo`;
   // Widget casa
   const D = state.devices;
   const live = d => d && d.link && !d.offline;        // só mostra estados que vêm de uma ligação real
@@ -2045,6 +2047,7 @@ function renderTip(snap, t) {
 
 function renderEnergyView() {
   document.getElementById('energy-view').classList.toggle('no-data', !energySim);
+  document.getElementById('ev-sim-chip').hidden = !energySim;
   if (!energySim) return;
   const t = soFar(energySim.profile, energySim.snap.idx);
   renderFlow(energySim.snap);

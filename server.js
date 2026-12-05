@@ -41,6 +41,8 @@ function applyLocal() {
   Object.entries(local.map).forEach(([k, m]) => { if (store.devices[k] && m?.entity) store.devices[k].entity = m.entity; });
 }
 applyLocal();
+// "planeado" de origem (config + /admin); um planeado que ganha ligação passa a aparecer no tablet
+Object.values(store.devices).forEach(d => { d.plannedCfg = !!d.planned; });
 
 // Ganchos locais (/api/hook/<token>/<chave>/<valor>): as rotinas da app SmartThings chamam-nos através
 // de um driver Edge no hub (ex.: Web Requestor), na LAN e sem a API paga. O token fica em local.json.
@@ -171,8 +173,8 @@ function broadcastSoon() {                      // vários eventos do HA seguido
 function refreshLinks() {
   const st = new Set(stLinks().values());
   Object.entries(store.devices).forEach(([k, d]) => {
-    if (d.planned) { d.link = null; d.readOnly = true; return; }
     d.link = local.map[k]?.entity ? 'ha' : st.has(k) ? 'smartthings' : local.hooks?.[k] ? 'gancho' : null;
+    d.planned = !!(d.plannedCfg ?? d.planned) && !d.link;
     d.readOnly = d.link !== 'ha' || READONLY_TYPES.includes(d.type);
   });
 }
@@ -229,7 +231,7 @@ function stLinks() {
   const taken = new Set(Object.values(local.stmap || {}).filter(Boolean));
   stweb.devices.forEach((d, id) => {
     if (local.stmap && id in local.stmap) { if (local.stmap[id] && store.devices[local.stmap[id]]) links.set(id, local.stmap[id]); return; }
-    const free = Object.keys(store.devices).filter(k => !taken.has(k) && !store.devices[k].planned);
+    const free = Object.keys(store.devices).filter(k => !taken.has(k));
     const k = free.find(k => norm(store.devices[k].name) === norm(d.name))           // nome igual
       || free.find(k => norm(d.name).startsWith(`${norm(store.devices[k].name)} (`)); // "Câmara Pet Care (Lavandaria)"
     if (k) { links.set(id, k); taken.add(k); }
@@ -509,7 +511,7 @@ async function handleAdmin(req, res, url) {
       if (process.env.ADMIN_PIN && req.headers['x-admin-pin'] !== process.env.ADMIN_PIN) return json(res, 401, { error: 'PIN errado' });
       const shown = d => d.type === 'laundry' ? hookValues(d)
         : [...({ lock: ['locked', 'unlocked'], blind: ['open', 'closed'], curtain: ['open', 'closed'], camera: ['motion', 'clear'] }[d.type] || ['on', 'off']), 'offline', 'online'];
-      const devices = Object.entries(store.devices).filter(([, d]) => !d.planned).map(([k, d]) => ({ key: k, name: d.name, type: d.type, values: shown(d) }));
+      const devices = Object.entries(store.devices).map(([k, d]) => ({ key: k, name: d.name, type: d.type, values: shown(d) }));
       return json(res, 200, { token: local.hookToken, port: Number(PORT), lanIps: lanIps(), devices });
     }
     if (route === 'entities') {
@@ -593,6 +595,7 @@ async function handleAdmin(req, res, url) {
       dev[f] = o[f];
     });
     local.overrides[key] = o;
+    if ('planned' in body) dev.plannedCfg = !!(o.planned ?? dev.plannedCfg);
     logEvent('admin', `${key}: ${JSON.stringify(body)}`);
     return ok();
   }

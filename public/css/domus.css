@@ -1734,3 +1734,8 @@ button.ctl-toggle { padding: 0; border: 0; cursor: pointer; flex-shrink: 0; }
 .set-row.set-wide { flex-direction: column; align-items: stretch; gap: 8px; }
 .set-row.set-wide .seg { flex-wrap: wrap; justify-content: flex-start; border-radius: 14px; }
 .set-row.set-wide .seg button { flex: 1 0 auto; }
+
+/* energia sem dados (sem ?sim=1 nem inversor/contador) */
+.ev-empty { display: none; margin: 8px 0 0; padding: 18px 20px; color: var(--muted, rgba(0,0,0,.6)); }
+.energy-view.no-data .ev-empty { display: block; }
+.energy-view.no-data .ev-grid { display: none; }

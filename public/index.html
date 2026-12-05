@@ -114,7 +114,7 @@
 
     <button class="glass pill eco-pill" id="energy-open" title="Abrir energia">
       <span class="pill-ic"><svg><use href="#i-bolt"/></svg></span>
-      <span>Solar <strong id="solar-kw">3.45 kW</strong> · Casa <strong id="load-w">840 W</strong><span id="car-seg" hidden> · Carro <strong id="car-kw"></strong></span></span>
+      <span>Solar <strong id="solar-kw">—</strong> · Casa <strong id="load-w">—</strong><span id="car-seg" hidden> · Carro <strong id="car-kw"></strong></span></span>
     </button>
 
     <div class="topbar-right">
@@ -153,10 +153,10 @@
           <span class="chip lime"><svg><use href="#i-sun"/></svg>6,55 kWp solar</span>
         </div>
       </div>
-      <div class="energy-big"><span id="energy-kwh">12.4</span><small>kWh</small></div>
+      <div class="energy-big"><span id="energy-kwh">—</span><small>kWh</small></div>
       <svg class="step-chart" id="energy-chart" viewBox="0 0 260 96" preserveAspectRatio="none"></svg>
       <div class="chart-axis"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
-      <div class="chart-note" id="energy-note">perfil de exemplo</div>
+      <div class="chart-note" id="energy-note"></div>
     </article>
 
     <!-- Acesso rápido: dispositivos reais marcados "quick" em config/devices.json -->
@@ -180,7 +180,7 @@
             <circle class="ring-fill" id="ring-fill" cx="60" cy="60" r="50" pathLength="100"/>
           </svg>
           <div class="ring-val">
-            <span id="indoor-temp">22.0°</span>
+            <span id="indoor-temp">—</span>
             <small id="ring-target">Alvo 22.5°C</small>
           </div>
         </div>
@@ -192,7 +192,7 @@
         </div>
       </div>
       <div class="chip-row">
-        <span class="chip"><svg><use href="#i-drop"/></svg><span id="humidity">48% HR</span></span>
+        <span class="chip"><svg><use href="#i-drop"/></svg><span id="humidity">—</span></span>
       </div>
     </article>
   </section>
@@ -207,8 +207,8 @@
       </div>
     </div>
     <div class="chip-row">
-      <span class="chip"><svg><use href="#i-thermo"/></svg><span id="chip-temp">22.0 °C</span></span>
-      <span class="chip"><svg><use href="#i-drop"/></svg><span id="chip-hum">48%</span></span>
+      <span class="chip"><svg><use href="#i-thermo"/></svg><span id="chip-temp">—</span></span>
+      <span class="chip"><svg><use href="#i-drop"/></svg><span id="chip-hum">—</span></span>
       <span class="chip"><svg><use href="#i-bulb"/></svg><span id="chip-on">0 ligados</span></span>
     </div>
 
@@ -316,11 +316,12 @@
           <h2>Energia</h2>
           <span class="muted" id="ev-sub">Casa E · 6,55 kWp</span>
         </div>
-        <span class="chip sim-chip"><svg><use href="#i-auto"/></svg>Dados simulados · sem inversor nem contador</span>
+        <span class="chip sim-chip" id="ev-sim-chip" hidden><svg><use href="#i-auto"/></svg>Dados simulados · sem inversor nem contador</span>
       </div>
       <button class="icon-btn light" id="energy-close" aria-label="Fechar">✕</button>
     </header>
 
+    <p class="ev-empty glass card">Sem dados de energia. Liga o inversor Fox-ESS (Modbus) e um contador ao Home Assistant. Para ver a simulação, abre com <code>?sim=1</code>.</p>
     <div class="ev-grid">
       <article class="glass card ev-flow">
         <div class="ev-card-head"><span>Agora</span><span class="muted" id="ev-now-time"></span></div>

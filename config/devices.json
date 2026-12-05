@@ -103,41 +103,47 @@
       "room": "Lavandaria",
       "floor": "2",
       "type": "laundry",
-      "short": "Lavar"
+      "short": "Lavar",
+      "planned": true
     },
     "maquina_secar": {
       "name": "Máquina de Secar Samsung",
       "room": "Lavandaria",
       "floor": "2",
       "type": "laundry",
-      "short": "Secar"
+      "short": "Secar",
+      "planned": true
     },
     "tv_sala": {
       "name": "TV Samsung 85\" Neo QLED",
       "room": "Sala / Cozinha",
       "floor": "2",
       "type": "tv",
-      "short": "TV Sala"
+      "short": "TV Sala",
+      "planned": true
     },
     "tv_suite": {
       "name": "TV Samsung 65\"",
       "room": "Suite",
       "floor": "3",
       "type": "tv",
-      "short": "TV Suite"
+      "short": "TV Suite",
+      "planned": true
     },
     "tv_quarto": {
       "name": "TV LG 50\"",
       "room": "Quarto",
       "floor": "3",
       "type": "tv",
-      "short": "TV Quarto"
+      "short": "TV Quarto",
+      "planned": true
     },
     "xiaomi_aspirador": {
       "name": "Xiaomi Robot Vacuum 2",
       "room": "Quartos",
       "floor": "3",
-      "type": "vacuum"
+      "type": "vacuum",
+      "planned": true
     },
     "luz_sala_rc": {
       "name": "Luz Sala Comum",
