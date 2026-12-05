@@ -1360,7 +1360,7 @@ LABELS.forEach(L => {
   const el = document.createElement('button');
   el.className = 'tag';
   el.innerHTML = `<span class="tag-ic"><svg><use href="#${L.icon}"/></svg></span><span class="tag-text"></span>`;
-  el.onclick = () => { if (L.key) focusDevice(L.key); else selectFloor('all'); };
+  el.onclick = () => { if (L.key) { focusDevice(L.key); if (hasSheet(state.devices[L.key])) openSheet(L.key); } else selectFloor('all'); };
   labelLayer.appendChild(el);
   L.el = el;
   L.textEl = el.querySelector('.tag-text');
@@ -1385,6 +1385,7 @@ const _lv2 = new THREE.Vector3();
 function updateLabelPositions() {
   const w = window.innerWidth;
   const h = window.innerHeight;
+  sheetAnchor = null;
   LABELS.forEach(L => {
     let visible = L.floors.includes(activeFloor) && !L.missing;
     if (visible) {
@@ -1407,6 +1408,10 @@ function updateLabelPositions() {
       visible = _lv.z < 1 && _lv2.z < 1 && Math.abs(_lv.x) < 1.05 && Math.abs(_lv.y) < 1.05;
     }
     labelLink(L);
+    if (sheetKey && L.key === sheetKey) {           // a etiqueta deste aparelho passou a ser a ficha
+      if (visible) sheetAnchor = { x: ax, y: ay };
+      visible = false;
+    }
     if (!visible) { L.el.style.display = 'none'; L.box = null; L.line.style.display = 'none'; L.dot.style.display = 'none'; return; }
     L.el.style.display = '';
     const lw = L.el.offsetWidth;
@@ -1441,6 +1446,7 @@ function updateLabelPositions() {
     L.line.style.display = hidden ? 'none' : '';
     L.dot.style.display = hidden ? 'none' : '';
   });
+  placeSheet();
 }
 
 // Raycaster sem disparos acidentais durante rotação da câmara
@@ -1467,6 +1473,7 @@ window.addEventListener('pointerup', (e) => {
   const onView = m => activeFloor === 'all' || [0, Number(activeFloor)].includes(floorOf(m));
   const visible = interactiveMeshes.filter(m => m.parent && m.parent.visible && onView(m));
   const hits = raycaster.intersectObjects(visible);
+  if (!(hits.length > 0 && hits[0].object.userData.key)) closeSheet();   // toque no vazio fecha a ficha
   if (hits.length > 0 && hits[0].object.userData.key) {
     const key = hits[0].object.userData.key;
     const d = state.devices[key];
@@ -3469,23 +3476,70 @@ keepAwake();
 // Ficha do aparelho: o que a SmartThings sabe dele (leituras) e controlos finos (nível da cortina,
 // intensidade e temperatura da cor da luz, modos e comandos do aspirador). Atualiza-se com o SSE.
 // ---------------------------------------------------------------------------
-const hasSheet = d => !!d?.st && (d.st.readings?.length || d.st.controls?.length);
+// só o que a etiqueta ainda não diz: sem leituras que repetem o estado
+function sheetReadings(d) {
+  const meta = deviceMetaBase(d).toLowerCase();
+  return (d.st?.readings || []).filter(r => !(typeof r.value === 'string' && meta.includes(r.value.toLowerCase())));
+}
+const hasSheet = d => !!d?.st && (sheetReadings(d).length > 0 || d.st.controls?.length > 0);
 var sheetKey = null;   // var: updateAll pode correr antes de chegar aqui
 var sheetSig = '';
 var sheetDrag = false;                                // enquanto se arrasta um controlo, o SSE não o redesenha
+var sheetAnchor = null;                               // ponto do aparelho no ecrã (vem do ciclo das etiquetas)
+var sheetLink = null;
 const fmtNum = v => (typeof v === 'number' ? v.toLocaleString('pt-PT', { maximumFractionDigits: 1 }) : v);
 function openSheet(key) {
   sheetKey = key;
   sheetSig = '';
   document.getElementById('dev-sheet').hidden = false;
-  document.getElementById('sheet-scrim').hidden = false;
   closePets?.();
   renderSheet();
+  requestRender();
 }
 function closeSheet() {
+  if (!sheetKey) return;
   sheetKey = null;
   document.getElementById('dev-sheet').hidden = true;
-  document.getElementById('sheet-scrim').hidden = true;
+  if (sheetLink) { sheetLink.line.style.display = 'none'; sheetLink.dot.style.display = 'none'; }
+  requestRender();
+}
+// a ficha fica presa ao aparelho no 3D, como a etiqueta que substitui (acima dele; abaixo se não couber)
+function placeSheet() {
+  const el = document.getElementById('dev-sheet');
+  if (!sheetKey || el.hidden) return;
+  if (!sheetLink) { sheetLink = labelLink({}); }
+  let a = sheetAnchor;
+  if (!a) {                                         // aparelho sem etiqueta: projeta o próprio objeto
+    const o = sceneObjects[sheetKey];
+    if (o?.mesh?.parent?.visible) {
+      o.mesh.getWorldPosition(_lv).project(camera);
+      if (_lv.z < 1 && Math.abs(_lv.x) < 1.05 && Math.abs(_lv.y) < 1.05) a = { x: (_lv.x * 0.5 + 0.5) * window.innerWidth, y: (-_lv.y * 0.5 + 0.5) * window.innerHeight };
+    }
+  }
+  const sw = el.offsetWidth;
+  const sh = el.offsetHeight;
+  let x;
+  let y;
+  if (a) {
+    x = THREE.MathUtils.clamp(a.x - sw / 2, freeRect.l + 8, freeRect.r - sw - 8);
+    y = a.y - sh - 46;
+    if (y < freeRect.t + 8) y = Math.min(a.y + 46, freeRect.b - sh - 8);
+  } else {
+    x = (freeRect.l + freeRect.r - sw) / 2;
+    y = (freeRect.t + freeRect.b - sh) / 2;
+  }
+  y = Math.max(y, freeRect.t + 8);
+  el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+  const show = !!a;
+  sheetLink.line.style.display = show ? '' : 'none';
+  sheetLink.dot.style.display = show ? '' : 'none';
+  if (show) {
+    const fromY = a.y >= y + sh ? y + sh : a.y <= y ? y : y + sh / 2;
+    const fromX = THREE.MathUtils.clamp(a.x, x + 20, x + sw - 20);
+    sheetLink.line.setAttribute('x1', fromX.toFixed(1)); sheetLink.line.setAttribute('y1', fromY.toFixed(1));
+    sheetLink.line.setAttribute('x2', a.x.toFixed(1)); sheetLink.line.setAttribute('y2', a.y.toFixed(1));
+    sheetLink.dot.setAttribute('cx', a.x.toFixed(1)); sheetLink.dot.setAttribute('cy', a.y.toFixed(1));
+  }
 }
 function renderSheet() {
   if (!sheetKey) return;
@@ -3496,8 +3550,8 @@ function renderSheet() {
   sheetSig = sig;
   document.getElementById('ds-ic').setAttribute('href', `#${deviceIcon(sheetKey, d)}`);
   document.getElementById('ds-name').textContent = d.name;
-  document.getElementById('ds-sub').textContent = `${d.room || ''}${d.room ? ' · ' : ''}${deviceMeta(d)}`;
-  const reads = d.st.readings.map(r => `<div class="ds-read"><small>${r.label}</small><b>${fmtNum(r.value)}${r.unit ? `<i>${r.unit}</i>` : ''}</b></div>`).join('');
+  document.getElementById('ds-sub').textContent = deviceMetaBase(d);
+  const reads = sheetReadings(d).map(r => `<span class="ds-chip">${r.label} <b>${fmtNum(r.value)}${r.unit ? ` ${r.unit}` : ''}</b></span>`).join('');
   const ctl = d.st.controls.map((c, i) => {
     if (c.kind === 'slider') {
       return `<div class="ds-ctl"><div class="ds-ctl-head"><span>${c.label}</span><b data-out="${i}">${fmtNum(c.value)} ${c.unit}</b></div>
@@ -3506,9 +3560,9 @@ function renderSheet() {
     if (c.kind === 'buttons') return `<div class="ds-ctl"><div class="ds-ctl-head"><span>${c.label}</span></div><div class="ds-seg">${c.options.map(([o, l]) => `<button data-i="${i}" data-cmd="${o}">${l}</button>`).join('')}</div></div>`;
     return `<div class="ds-ctl"><div class="ds-ctl-head"><span>${c.label}</span><b>${c.valueLabel ?? c.value ?? '—'}</b></div><div class="ds-modes">${c.options.map(([o, l]) => `<button data-i="${i}" data-val="${o}" class="${o === c.value ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
   }).join('');
-  const off = d.offline ? '<p class="ds-note">Offline na SmartThings — os controlos ficam ativos quando o aparelho voltar a ligar.</p>' : '';
+  const off = d.offline && d.st.controls.length ? '<p class="ds-note">Offline — os controlos ficam ativos quando voltar a ligar.</p>' : '';
   const body = document.getElementById('ds-body');
-  body.innerHTML = `${reads ? `<div class="ds-grid">${reads}</div>` : ''}${off}${ctl ? `<div class="${d.offline ? 'ds-disabled' : ''}">${ctl}</div>` : ''}`;
+  body.innerHTML = `${reads ? `<div class="ds-chips">${reads}</div>` : ''}${off}${ctl ? `<div class="${d.offline ? 'ds-disabled' : ''}">${ctl}</div>` : ''}`;
   body.querySelectorAll('input[type=range]').forEach(inp => {
     const c = d.st.controls[inp.dataset.i];
     const out = body.querySelector(`[data-out="${inp.dataset.i}"]`);
@@ -3517,6 +3571,7 @@ function renderSheet() {
     inp.addEventListener('change', () => { sheetDrag = false; sendSheet(c.cap, c.cmd, Number(inp.value)); });
   });
   body.querySelectorAll('button[data-cmd]').forEach(b => b.addEventListener('click', () => sendSheet(d.st.controls[b.dataset.i].cap, b.dataset.cmd)));
+  placeSheet();
   body.querySelectorAll('button[data-val]').forEach(b => b.addEventListener('click', () => {
     const c = d.st.controls[b.dataset.i];
     body.querySelectorAll(`button[data-i="${b.dataset.i}"]`).forEach(x => x.classList.toggle('on', x === b));
@@ -3540,6 +3595,5 @@ async function sendSheet(capability, command, value) {
   renderSheet();
 }
 document.getElementById('ds-close').addEventListener('click', closeSheet);
-document.getElementById('sheet-scrim').addEventListener('click', closeSheet);   // toque fora fecha
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 document.querySelectorAll('.floor-btn').forEach(b => b.addEventListener('click', closeSheet));

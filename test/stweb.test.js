@@ -10,7 +10,7 @@ const camera = { caps: { 'videoStream.stream': { InHomeURL: 'rtsp://x' }, 'motio
 
 test('leituras traduzidas e sem dados sensíveis', () => {
   const c = stDetails(curtain);
-  assert.deepEqual(c.readings.map(r => r.value), ['Entreaberta', -27]);
+  assert.deepEqual(c.readings.map(r => r.value), ['Entreaberta']);   // o sinal (diagnóstico) fica de fora
   assert.ok(!JSON.stringify(stDetails(camera)).includes('rtsp'));
 });
 
