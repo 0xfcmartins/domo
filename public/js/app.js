@@ -1057,12 +1057,13 @@ function toast(msg, icon = 'i-check', error = false) {
 
 // Manter premido para confirmar (porta e portão): um toque acidental no tablet de parede não abre nada
 const HOLD_MS = 650;
-function bindHold(el, onDone, key, focus = false) {
+function bindHold(el, onDone, key) {
   let timer = 0;
   const stop = () => { clearTimeout(timer); timer = 0; el.classList.remove('holding'); };
   el.addEventListener('pointerdown', (e) => {
     if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;   // só o botão principal
     el.classList.add('holding');
+    focusDevice(key);                             // a câmara vai logo até à porta/portão enquanto se mantém premido
     timer = setTimeout(() => {
       timer = 0;
       el.classList.remove('holding');
@@ -1077,7 +1078,6 @@ function bindHold(el, onDone, key, focus = false) {
     stop();
     const d = state.devices[key];
     toast(`Mantenha premido para ${QUICK_VERB[d.type]?.(d) ?? 'confirmar'}`, 'i-hand');
-    if (focus) focusDevice(key);                  // no painel do piso, o toque curto mostra-o no 3D
   });
   el.addEventListener('click', (e) => { if (e.detail === 0) onDone(); });   // Enter/Espaço (teclado no PC): ação deliberada
   el.addEventListener('pointerleave', stop);
