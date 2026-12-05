@@ -24,3 +24,6 @@ config/settings.json
 
 # mapeamentos HA e dispositivos importados no /admin (config/local.json)
 config/local.json
+
+# sessão SmartThings web (é a própria conta Samsung)
+config/st-profile/

@@ -2,3 +2,5 @@
 config/settings.json
 .env
 .git
+config/st-profile/
+config/local.json

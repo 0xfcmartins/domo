@@ -390,7 +390,7 @@ async function loadHooks() {
 }
 function hookHost() {
   const h = location.hostname;
-  if (h && h !== 'localhost' && h !== '127.0.0.1') return `${h}:${hooks.port}`;
+  if (h && !['localhost', '127.0.0.1', '0.0.0.0', '[::1]', '::1'].includes(h)) return `${h}:${hooks.port}`;   // o hub precisa do IP real na LAN
   const lan = hooks.lanIps.find(ip => /^192\.168\.|^10\./.test(ip)) || hooks.lanIps[0] || 'IP-DO-PC';
   return `${lan}:${hooks.port}`;
 }
