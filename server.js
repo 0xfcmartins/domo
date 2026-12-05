@@ -231,7 +231,8 @@ function stLinks() {
   const taken = new Set(Object.values(local.stmap || {}).filter(Boolean));
   stweb.devices.forEach((d, id) => {
     if (local.stmap && id in local.stmap) { if (local.stmap[id] && store.devices[local.stmap[id]]) links.set(id, local.stmap[id]); return; }
-    const free = Object.keys(store.devices).filter(k => !taken.has(k));
+    // stVirtual: na SmartThings só existe um dispositivo virtual (simulação antiga) — não se liga pelo nome
+    const free = Object.keys(store.devices).filter(k => !taken.has(k) && !store.devices[k].stVirtual);
     const k = free.find(k => norm(store.devices[k].name) === norm(d.name))           // nome igual
       || free.find(k => norm(d.name).startsWith(`${norm(store.devices[k].name)} (`)); // "Câmara Pet Care (Lavandaria)"
     if (k) { links.set(id, k); taken.add(k); }
@@ -262,6 +263,8 @@ function stHaEntities() {
   const out = [];
   stweb.devices.forEach((d, id) => {
     if (!d.name || d.name === id) return;            // aparelhos sem nome (ex.: telemóvel como presença)
+    const virtualTwin = Object.values(store.devices).some(x => x.stVirtual && (norm(x.name) === norm(d.name) || norm(d.name).startsWith(`${norm(x.name)} (`)));
+    if (virtualTwin && !links.has(id)) return;      // simulação antiga na SmartThings: não vai para o HA
     const key = links.get(id);
     const dev = key ? store.devices[key] : null;
     const caps = Object.fromEntries(Object.entries(d.caps).filter(([, v]) => v === null || typeof v !== 'object'));

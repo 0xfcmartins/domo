@@ -20,7 +20,9 @@
       "floor": "1",
       "type": "blind",
       "quick": true,
-      "hold": true
+      "hold": true,
+      "planned": true,
+      "stVirtual": true
     },
     "porta_entrada": {
       "name": "Porta de Entrada",
@@ -28,51 +30,67 @@
       "floor": "1",
       "type": "lock",
       "quick": true,
-      "hold": true
+      "hold": true,
+      "planned": true,
+      "stVirtual": true
     },
     "camara_entrada": {
       "name": "Câmara de Entrada",
       "room": "Jardim",
       "floor": "1",
-      "type": "camera"
+      "type": "camera",
+      "planned": true,
+      "stVirtual": true
     },
     "wallbox_eqe": {
       "name": "Wallbox Carregador EQE",
       "room": "Garagem",
       "floor": "1",
       "type": "charger",
-      "quick": true
+      "quick": true,
+      "planned": true,
+      "stVirtual": true
     },
     "bomba_calor_aqs": {
       "name": "Bomba Calor AQS Ecoforest",
       "room": "Lavandaria",
       "floor": "2",
       "type": "heater",
-      "quick": true
+      "quick": true,
+      "planned": true,
+      "stVirtual": true
     },
     "camara_petcare": {
       "name": "Câmara Pet Care",
       "room": "Lavandaria",
       "floor": "2",
-      "type": "camera"
+      "type": "camera",
+      "planned": true,
+      "stVirtual": true
     },
     "petkit": {
       "name": "Petkit Pura Max 2",
       "room": "Lavandaria",
       "floor": "2",
-      "type": "switch"
+      "type": "switch",
+      "planned": true,
+      "stVirtual": true
     },
     "cortina_sala": {
       "name": "Living Room Curtain",
       "room": "Sala / Cozinha",
       "floor": "2",
-      "type": "curtain"
+      "type": "curtain",
+      "planned": true,
+      "stVirtual": true
     },
     "roborock": {
       "name": "Roborock Qrevo ProX",
       "room": "Sala / Cozinha",
       "floor": "2",
-      "type": "vacuum"
+      "type": "vacuum",
+      "planned": true,
+      "stVirtual": true
     },
     "smart_hub": {
       "name": "Smart Home Hub",
@@ -84,19 +102,25 @@
       "name": "Suite Curtain",
       "room": "Suite",
       "floor": "3",
-      "type": "curtain"
+      "type": "curtain",
+      "planned": true,
+      "stVirtual": true
     },
     "led_painel_tv": {
       "name": "Ambient Light TV",
       "room": "Suite",
       "floor": "3",
-      "type": "light"
+      "type": "light",
+      "planned": true,
+      "stVirtual": true
     },
     "solar_fv": {
       "name": "Solar Fotovoltaico",
       "room": "Telhado",
       "floor": "roof",
-      "type": "solar"
+      "type": "solar",
+      "planned": true,
+      "stVirtual": true
     },
     "maquina_roupa": {
       "name": "Máquina de Lavar Bespoke AI",
