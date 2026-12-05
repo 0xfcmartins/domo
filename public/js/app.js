@@ -278,7 +278,12 @@ function goToFloor(floor) {
 function focusDevice(key) {
   const dev = state.devices[key];
   const obj = sceneObjects[key];
-  if (!dev || !obj) return;
+  if (!dev) return;
+  if (!obj) {                                     // sem sítio no 3D (ex.: tomadas espalhadas): mostra o piso
+    viewTakenOver = true;
+    goToFloor(['1', '2', '3'].includes(dev.floor) ? dev.floor : 'all');
+    return;
+  }
   const devFloor = ['1', '2', '3'].includes(dev.floor) ? dev.floor : 'all';
   viewTakenOver = true;                           // a abertura já não muda a vista no fim
   const D = goToFloor(devFloor);
@@ -290,7 +295,8 @@ function focusDevice(key) {
   if (fg && devFloor !== 'all') { fg.worldToLocal(p); p.y += floorFinalY(Number(dev.floor)); }
   if (dev.floor === 'roof') roofSlab.worldToLocal(p);                                      // na vista Casa a cobertura assenta em 0
   if (dev.type === 'blind') p.y = Math.max(p.y, 0.9);
-  const off = new THREE.Vector3(p.x < -2 ? 4.2 : -4.2, 4.8, p.z < -4 ? -5.4 : 5.4);
+  // vistos de dentro da casa: a fachada traseira é mais alta (1,95 m) e tapava o que está encostado a ela
+  const off = new THREE.Vector3(p.x < -2 ? 4.2 : -4.2, 5.2, 5.4);
   if (dev.type === 'blind') off.set(-3.2, 3.6, p.z < 0 ? -6.0 : 6.0);   // estores/portão: vistos de fora
   flyTo(p.clone().add(off), p, false, D || null);
   flash(obj.mesh);
@@ -1218,11 +1224,17 @@ function updateAll() {
     wbo.led.material.emissiveIntensity = charging ? 2.4 : 0.6;
   }
 
-  ['ac_sala', 'ac_suite'].forEach(k => {
-    if (!state.devices[k] || !sceneObjects[k]) return;
-    const on = state.devices[k].state;
-    sceneObjects[k].mesh.material.emissive.setHex(on ? 0x38bdf8 : 0x000000);
-    sceneObjects[k].mesh.material.emissiveIntensity = on ? 0.85 : 0;
+  Object.entries(state.devices).forEach(([k, d]) => {
+    const o = sceneObjects[k];
+    if (!o?.mesh?.material?.emissive) return;
+    const on = !!d.state && (!d.offline || DEMO);
+    if (d.type === 'ac') {
+      o.mesh.material.emissive.setHex(on ? 0x38bdf8 : 0x000000);
+      o.mesh.material.emissiveIntensity = on ? 0.85 : 0;
+    } else if (d.type === 'tv') {                  // ecrã aceso
+      o.mesh.material.emissive.setHex(on ? 0x6f8fb8 : 0x000000);
+      o.mesh.material.emissiveIntensity = on ? 0.9 : 0;
+    }
   });
 
   // Clima: arco do AC do piso ativo + anel de conforto
@@ -3240,7 +3252,12 @@ const hourOverride = qs.get('hour');   // ?hour=21 para testar a iluminação no
 const currentHour = () => hourOverride !== null ? Number(hourOverride) : new Date().getHours() + new Date().getMinutes() / 60;
 applyTimeOfDay(currentHour());
 setInterval(() => applyTimeOfDay(currentHour()), 5 * 60 * 1000);
-if (params.get('focus')) focusDevice(params.get('focus'));
+// ?focus=<chave>: voa até ao aparelho logo que o estado do servidor chegue
+if (params.get('focus')) {
+  const k = params.get('focus');
+  const tryFocus = (n = 0) => { if (state.devices[k]) focusDevice(k); else if (n < 40) setTimeout(() => tryFocus(n + 1), 500); };
+  tryFocus();
+}
 if (params.get('stats')) setTimeout(() => console.log('[stats] frames@8s', renderer.info.render.frame), 8000);
 if (params.get('stats')) setTimeout(() => console.log('[stats]', JSON.stringify(renderer.info.render), 'geom', renderer.info.memory.geometries, 'programs', renderer.info.programs.length), 3000);
 if (params.get('stats')) setTimeout(() => {

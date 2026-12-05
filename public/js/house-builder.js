@@ -567,6 +567,8 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
     anchor('wallbox_eqe', body);
     sceneObjects.wallbox_eqe.led = led;
   }
+  // Fox-ESS EP12 (bateria da casa) na garagem, junto ao carregador
+  anchor('bateria_ep12', addBox(p1, 0.20, 1.00, 0.60, W / 2 - 0.13, 0.62, -2.60, new THREE.MeshStandardMaterial({ color: 0xd9dadc, roughness: 0.4, metalness: 0.1 })));
   addCamera(p1, 'camara_entrada', 2.92, 1.72, 12.30, Math.PI);                              // câmara do jardim
 
   addLight(p1, 'luz_sala_rc', 1.2, 1.95, 3.4, 0xffdca8);
@@ -612,8 +614,8 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   addBox(p2, 2.22, 0.02, 2.40, -1.94, 0.13, -5.43, matCeramic);
   addBox(p2, 0.60, 0.85, 0.55, -1.15, 0.47, -4.55, matWhiteMatte);
   addBox(p2, 0.45, 0.10, 0.40, -1.15, 0.85, -4.55, matPillow);
-  addBox(p2, 0.60, 0.85, 0.60, -1.15, 0.47, -5.15, matPillow);
-  addBox(p2, 0.60, 0.85, 0.60, -1.15, 0.47, -5.75, matSilverMetal);
+  anchor('maquina_roupa', addBox(p2, 0.60, 0.85, 0.60, -1.15, 0.47, -5.15, matPillow));        // Bespoke AI lavar
+  anchor('maquina_secar', addBox(p2, 0.60, 0.85, 0.60, -1.15, 0.47, -5.75, matSilverMetal));   // Bespoke AI secar
   anchor('bomba_calor_aqs', addCylinder(p2, 0.28, 1.70, -1.15, 0.97, -6.30, matPillow));   // Ecoforest AQS
   // Petkit Pura Max 2 (caixa de areia automática) + câmara Pet Care
   anchor('petkit', addCylinder(p2, 0.30, 0.60, -2.55, 0.43, -5.65, matWhiteMatte));
@@ -626,7 +628,7 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   const matStone = new THREE.MeshStandardMaterial({ color: 0xcfc9c0, roughness: 0.6 });
   const matBronze = new THREE.MeshStandardMaterial({ color: 0x6f665c, roughness: 0.45, metalness: 0.5 });
   // Sala: TV Samsung 85" suspensa na parede (sem painel) + móvel suspenso por baixo
-  addBox(p2, 0.035, 1.09, 1.89, W / 2 - 0.035, 1.38, 4.05, matBlackGlass);           // TV 85" (1,89 × 1,09 m)
+  anchor('tv_sala', addBox(p2, 0.035, 1.09, 1.89, W / 2 - 0.035, 1.38, 4.05, matBlackGlass.clone()));   // TV 85" (1,89 × 1,09 m)
   addBox(p2, 0.01, 1.05, 1.85, W / 2 - 0.055, 1.38, 4.05, new THREE.MeshStandardMaterial({ color: 0x0a0b0d, roughness: 0.08, metalness: 0.2 }));
   addBox(p2, 0.40, 0.30, 2.40, W / 2 - 0.21, 0.47, 4.05, matWalnut);                   // móvel suspenso
   // Sofá em L cinzento-claro, tapete e mesas de centro (como antes)
@@ -819,7 +821,7 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   // Parede TV (empena nascente, fotos reais): painel greige flutuante com LED frio por trás,
   // nicho para a TV, móvel suspenso branco com tampo grosso em nogueira
   addBox(p3, 0.05, 1.42, 2.40, W / 2 - 0.10, 1.58, bedZ, new THREE.MeshStandardMaterial({ color: 0xd9d3c9, roughness: 0.85 }));
-  addBox(p3, 0.03, 0.72, 1.25, W / 2 - 0.14, 1.60, bedZ, matBlackGlass);   // TV
+  anchor('tv_suite', addBox(p3, 0.03, 0.72, 1.25, W / 2 - 0.14, 1.60, bedZ, matBlackGlass.clone()));   // TV 65"
   addBox(p3, 0.42, 0.30, 2.40, W / 2 - 0.21, 0.56, bedZ, matWhiteMatte);   // móvel suspenso
   addBox(p3, 0.44, 0.08, 2.44, W / 2 - 0.22, 0.75, bedZ, matWalnut);      // tampo nogueira
   addLight(p3, 'led_painel_tv', W / 2 - 0.05, 1.58, bedZ, 0x9fd8ff, 0.02, 1.56, 2.54, 4.8);
@@ -867,6 +869,12 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   addOpeningBlind(p3, 'estore_q1', 0.90, 2.00, ZB - 0.12);
   addOpeningBlind(p3, 'estore_q2', -1.95, -0.85, ZB - 0.12);
   addAC(p3, 'ac_suite', -2.92, 1.95, bedZ, Math.PI / 2);
+  // Quartos: AC por cima da cabeceira (Quarto Esq. do lado do estore_q1, x > 0), TV LG 50" no
+  // quarto direito, na parede em frente à cama, e base do aspirador Xiaomi no corredor
+  addAC(p3, 'ac_q1', W / 2 - 0.13, 1.95, -4.75, -Math.PI / 2);
+  addAC(p3, 'ac_q2', -W / 2 + 0.13, 1.95, -4.75, Math.PI / 2);
+  anchor('tv_quarto', addBox(p3, 0.03, 0.64, 1.11, -0.05, 1.30, -4.75, matBlackGlass.clone()));
+  anchor('xiaomi_aspirador', addCylinder(p3, 0.17, 0.10, 0.80, 0.18, -1.78, new THREE.MeshStandardMaterial({ color: 0xf2f2f0, roughness: 0.35 })));
 
   const exteriors = { 1: ext1, 2: ext2, 3: ext3 };
 
