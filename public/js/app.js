@@ -3478,12 +3478,14 @@ function openSheet(key) {
   sheetKey = key;
   sheetSig = '';
   document.getElementById('dev-sheet').hidden = false;
+  document.getElementById('sheet-scrim').hidden = false;
   closePets?.();
   renderSheet();
 }
 function closeSheet() {
   sheetKey = null;
   document.getElementById('dev-sheet').hidden = true;
+  document.getElementById('sheet-scrim').hidden = true;
 }
 function renderSheet() {
   if (!sheetKey) return;
@@ -3538,4 +3540,6 @@ async function sendSheet(capability, command, value) {
   renderSheet();
 }
 document.getElementById('ds-close').addEventListener('click', closeSheet);
+document.getElementById('sheet-scrim').addEventListener('click', closeSheet);   // toque fora fecha
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 document.querySelectorAll('.floor-btn').forEach(b => b.addEventListener('click', closeSheet));
