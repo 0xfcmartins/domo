@@ -1739,3 +1739,47 @@ button.ctl-toggle { padding: 0; border: 0; cursor: pointer; flex-shrink: 0; }
 .ev-empty { display: none; margin: 8px 0 0; padding: 18px 20px; color: var(--muted, rgba(0,0,0,.6)); }
 .energy-view.no-data .ev-empty { display: block; }
 .energy-view.no-data .ev-grid { display: none; }
+
+/* Ficha do aparelho */
+.dev-sheet {
+  position: absolute;
+  top: calc(var(--edge) + var(--top-h) + 8px);
+  right: var(--edge);
+  width: min(380px, calc(100vw - 2 * var(--edge)));
+  max-height: calc(100vh - var(--top-h) - 3 * var(--edge));
+  overflow-y: auto;
+  scrollbar-width: none;
+  touch-action: pan-y;
+  z-index: 41;
+  padding: 16px;
+  animation: rise-in 0.28s cubic-bezier(.2, .8, .2, 1);
+}
+.dev-sheet[hidden] { display: none; }
+body.low-power .dev-sheet { background: rgba(52, 48, 44, 0.97); }
+.ds-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.ds-title { flex: 1; min-width: 0; }
+.ds-title b { display: block; font-size: 1rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ds-title small { color: var(--muted); font-size: 0.72rem; }
+.ds-close { width: 36px; height: 36px; font-size: 0.9rem; }
+.ds-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+.ds-read { background: var(--glass-2); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; }
+.ds-read small { display: block; color: var(--muted); font-size: 0.68rem; margin-bottom: 4px; }
+.ds-read b { font-size: 1.05rem; font-weight: 600; }
+.ds-read b i { font-style: normal; font-size: 0.72rem; color: var(--muted); margin-left: 3px; font-weight: 500; }
+.ds-ctl { padding: 10px 0; border-top: 1px solid rgba(255, 255, 255, 0.06); }
+.ds-ctl-head { display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--muted); margin-bottom: 8px; }
+.ds-ctl-head b { color: var(--text, #f7f5f2); font-weight: 600; }
+.ds-ctl input[type=range] { width: 100%; height: 36px; accent-color: var(--lime-2); touch-action: pan-x; }
+.ds-ctl input.ct { accent-color: #f2c48d; }
+.ds-seg { display: flex; gap: 6px; }
+.ds-seg button, .ds-modes button {
+  flex: 1; min-height: 40px; border-radius: 12px; background: var(--glass-2); border: 1px solid var(--line);
+  color: inherit; font: inherit; font-size: 0.82rem; cursor: pointer;
+}
+.ds-seg button:active, .ds-modes button:active { background: var(--glass-3); }
+.ds-modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.ds-modes button { font-size: 0.7rem; padding: 6px 4px; line-height: 1.2; }
+.ds-modes button.on { background: var(--lime); color: #23261f; border-color: transparent; }
+.dev-sheet.busy .ds-ctl { opacity: 0.6; pointer-events: none; }
+.ds-note { font-size: 0.72rem; color: var(--amber); margin: 4px 0 8px; }
+.ds-disabled { opacity: 0.45; pointer-events: none; }

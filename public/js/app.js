@@ -982,8 +982,8 @@ function deviceTile(key, d) {
   const view = tile.querySelector('[data-act="view"]');
   if (view) { stop(view); view.addEventListener('click', () => focusDevice(key)); }
 
-  // o resto do cartão: mostra no 3D; 3 toques rápidos = acesso rápido
-  bindTaps(tile, () => focusDevice(key), () => toggleQuick(key));
+  // o resto do cartão: mostra no 3D (e abre a ficha, se houver mais que ver); 3 toques = acesso rápido
+  bindTaps(tile, () => { focusDevice(key); if (hasSheet(state.devices[key])) openSheet(key); }, () => toggleQuick(key));
   fillTile(tile, key, d);
   return tile;
 }
@@ -1199,7 +1199,8 @@ function drawEnergyChart() {
 let gridSig = '';
 const tileEls = new Map();
 function updateAll() {
-  if (DEMO) demoApply();                          // o servidor não desfaz o modo de teste
+  if (DEMO) demoApply();
+  if (typeof renderSheet === 'function') renderSheet();                          // o servidor não desfaz o modo de teste
   const c = state.climate;
   document.getElementById('target-temp').textContent = c.targetTemp.toFixed(1);
 
@@ -3463,3 +3464,78 @@ async function keepAwake() {
 document.addEventListener('visibilitychange', keepAwake);
 document.addEventListener('pointerdown', keepAwake, { once: true });
 keepAwake();
+
+// ---------------------------------------------------------------------------
+// Ficha do aparelho: o que a SmartThings sabe dele (leituras) e controlos finos (nível da cortina,
+// intensidade e temperatura da cor da luz, modos e comandos do aspirador). Atualiza-se com o SSE.
+// ---------------------------------------------------------------------------
+const hasSheet = d => !!d?.st && (d.st.readings?.length || d.st.controls?.length);
+var sheetKey = null;   // var: updateAll pode correr antes de chegar aqui
+var sheetSig = '';
+var sheetDrag = false;                                // enquanto se arrasta um controlo, o SSE não o redesenha
+const fmtNum = v => (typeof v === 'number' ? v.toLocaleString('pt-PT', { maximumFractionDigits: 1 }) : v);
+function openSheet(key) {
+  sheetKey = key;
+  sheetSig = '';
+  document.getElementById('dev-sheet').hidden = false;
+  closePets?.();
+  renderSheet();
+}
+function closeSheet() {
+  sheetKey = null;
+  document.getElementById('dev-sheet').hidden = true;
+}
+function renderSheet() {
+  if (!sheetKey) return;
+  const d = state.devices[sheetKey];
+  if (!d || !hasSheet(d)) return closeSheet();
+  const sig = JSON.stringify([d.st, d.offline, d.state]);
+  if (sig === sheetSig || sheetDrag) return;
+  sheetSig = sig;
+  document.getElementById('ds-ic').setAttribute('href', `#${deviceIcon(sheetKey, d)}`);
+  document.getElementById('ds-name').textContent = d.name;
+  document.getElementById('ds-sub').textContent = `${d.room || ''}${d.room ? ' · ' : ''}${deviceMeta(d)}`;
+  const reads = d.st.readings.map(r => `<div class="ds-read"><small>${r.label}</small><b>${fmtNum(r.value)}${r.unit ? `<i>${r.unit}</i>` : ''}</b></div>`).join('');
+  const ctl = d.st.controls.map((c, i) => {
+    if (c.kind === 'slider') {
+      return `<div class="ds-ctl"><div class="ds-ctl-head"><span>${c.label}</span><b data-out="${i}">${fmtNum(c.value)} ${c.unit}</b></div>
+        <input type="range" class="${c.cap === 'colorTemperature' ? 'ct' : ''}" data-i="${i}" min="${c.min}" max="${c.max}" step="${c.step}" value="${c.value}"></div>`;
+    }
+    if (c.kind === 'buttons') return `<div class="ds-ctl"><div class="ds-ctl-head"><span>${c.label}</span></div><div class="ds-seg">${c.options.map(([o, l]) => `<button data-i="${i}" data-cmd="${o}">${l}</button>`).join('')}</div></div>`;
+    return `<div class="ds-ctl"><div class="ds-ctl-head"><span>${c.label}</span><b>${c.valueLabel ?? c.value ?? '—'}</b></div><div class="ds-modes">${c.options.map(([o, l]) => `<button data-i="${i}" data-val="${o}" class="${o === c.value ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+  }).join('');
+  const off = d.offline ? '<p class="ds-note">Offline na SmartThings — os controlos ficam ativos quando o aparelho voltar a ligar.</p>' : '';
+  const body = document.getElementById('ds-body');
+  body.innerHTML = `${reads ? `<div class="ds-grid">${reads}</div>` : ''}${off}${ctl ? `<div class="${d.offline ? 'ds-disabled' : ''}">${ctl}</div>` : ''}`;
+  body.querySelectorAll('input[type=range]').forEach(inp => {
+    const c = d.st.controls[inp.dataset.i];
+    const out = body.querySelector(`[data-out="${inp.dataset.i}"]`);
+    inp.addEventListener('pointerdown', () => { sheetDrag = true; });
+    inp.addEventListener('input', () => { out.textContent = `${fmtNum(Number(inp.value))} ${c.unit}`; });
+    inp.addEventListener('change', () => { sheetDrag = false; sendSheet(c.cap, c.cmd, Number(inp.value)); });
+  });
+  body.querySelectorAll('button[data-cmd]').forEach(b => b.addEventListener('click', () => sendSheet(d.st.controls[b.dataset.i].cap, b.dataset.cmd)));
+  body.querySelectorAll('button[data-val]').forEach(b => b.addEventListener('click', () => {
+    const c = d.st.controls[b.dataset.i];
+    body.querySelectorAll(`button[data-i="${b.dataset.i}"]`).forEach(x => x.classList.toggle('on', x === b));
+    sendSheet(c.cap, c.cmd, b.dataset.val);
+  }));
+}
+async function sendSheet(capability, command, value) {
+  const key = sheetKey;
+  if (!key || !backendOnline) return toast('Sem ligação ao servidor', 'i-wifi', true);
+  const el = document.getElementById('dev-sheet');
+  el.classList.add('busy');
+  try {
+    const r = await fetch(`/api/device/${key}/command`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ capability, command, value }) });
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      toast(`${state.devices[key]?.name}: ${j.detail || j.error || 'o comando falhou'}`, 'i-wifi', true);
+      sheetSig = '';
+    }
+  } catch { toast('Sem ligação ao servidor', 'i-wifi', true); }
+  el.classList.remove('busy');
+  renderSheet();
+}
+document.getElementById('ds-close').addEventListener('click', closeSheet);
+document.querySelectorAll('.floor-btn').forEach(b => b.addEventListener('click', closeSheet));

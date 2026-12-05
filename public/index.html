@@ -277,6 +277,16 @@
     <div id="settings-list"></div>
   </aside>
 
+  <!-- Ficha do aparelho: leituras e controlos extra que vêm da SmartThings -->
+  <aside id="dev-sheet" class="glass card dev-sheet" hidden>
+    <header class="ds-head">
+      <span class="round-ic"><svg><use id="ds-ic" href="#i-gear"/></svg></span>
+      <div class="ds-title"><b id="ds-name"></b><small id="ds-sub"></small></div>
+      <button class="glass icon-btn ds-close" id="ds-close" aria-label="Fechar">✕</button>
+    </header>
+    <div id="ds-body"></div>
+  </aside>
+
   <!-- Animais (simulado até haver câmaras com deteção e o Petkit ligados ao Home Assistant) -->
   <section id="pets-view" class="energy-view pets-view" hidden>
     <header class="ev-head">

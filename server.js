@@ -11,7 +11,7 @@ try {
   });
 } catch { /* sem .env */ }
 const { HomeAssistant, entityToDevice, deviceToService, suggestType, laundryFromPower } = require('./lib/ha');
-const { SmartThingsWeb, stToDevice, stCommandFor } = require('./lib/stweb');
+const { SmartThingsWeb, stToDevice, stCommandFor, stDetails, stCheckCommand } = require('./lib/stweb');
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -179,6 +179,7 @@ function refreshLinks() {
   Object.entries(store.devices).forEach(([k, d]) => {
     d.link = local.map[k]?.entity ? 'ha' : stOf.has(k) ? 'smartthings' : local.hooks?.[k] ? 'gancho' : null;
     d.planned = !!(d.plannedCfg ?? d.planned) && !d.link;
+    if (d.link !== 'smartthings') delete d.st;                 // a ficha só vale enquanto vem da SmartThings
     d.virtual = !!d.stVirtual && d.link === 'smartthings';   // dispositivo virtual na SmartThings (versão antiga)
     const stCtl = d.link === 'smartthings' && !!stCommandFor(d, stweb.devices.get(stOf.get(k)), true);
     // a máquina da roupa só aceita pausar/retomar a meio de um ciclo (arrancar é na própria máquina/app)
@@ -250,7 +251,7 @@ function applySt() {
   stLinks().forEach((key, id) => {
     const dev = store.devices[key];
     if (!dev || local.map[key]?.entity) return;
-    const upd = { offline: false, ...stToDevice(dev, stweb.devices.get(id)) };
+    const upd = { offline: false, ...stToDevice(dev, stweb.devices.get(id)), st: stDetails(stweb.devices.get(id)) };
     if (local.overrides[key]?.offline === true) upd.offline = true;
     Object.assign(dev, upd);
   });
@@ -418,6 +419,31 @@ async function handle(req, res) {
     sseClients.add(res);
     req.on('close', () => sseClients.delete(res));
     return;
+  }
+
+  // API: controlos da ficha (nível da cortina, intensidade, temperatura da cor, modos do aspirador…)
+  const cmdRoute = req.method === 'POST' && url.pathname.match(/^\/api\/device\/([^/]+)\/command$/);
+  if (cmdRoute) {
+    const id = decodeURIComponent(cmdRoute[1]);
+    const dev = store.devices[id];
+    if (!dev) return json(res, 404, { error: 'Dispositivo não encontrado' });
+    refreshLinks();
+    const stId = [...stLinks()].find(([, k]) => k === id)?.[0];
+    if (dev.link !== 'smartthings' || !stId) return json(res, 409, { error: 'Sem controlo', detail: `${dev.name}: estes controlos vêm da SmartThings` });
+    if (dev.offline) return json(res, 409, { error: 'Offline', detail: `${dev.name} está offline` });
+    const body = await readJsonBody(req);
+    const capability = String(body.capability || '');
+    const command = String(body.command || '');
+    const args = stCheckCommand(dev.st, capability, command, body.value);
+    if (!args) return json(res, 400, { error: 'Comando não permitido', detail: `${capability}.${command}` });
+    try {
+      await stweb.command(stId, [{ component: 'main', capability, command, arguments: args }]);
+      logEvent('st', `${id} → ${capability}.${command}${args.length ? ` ${args[0]}` : ''}`);
+      return json(res, 200, { ok: true });
+    } catch (err) {
+      logEvent('erro', `${id}: ${err.message}`);
+      return json(res, 502, { error: 'O comando não chegou ao dispositivo', detail: err.message });
+    }
   }
 
   // API: Alternar / definir dispositivo
