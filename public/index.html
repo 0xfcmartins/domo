@@ -8,13 +8,47 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Garden Prestige • Casa E</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/icons/domo-192.png" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 12.5 11.3 5.2a1 1 0 0 1 1.4 0L20 12.5V19a1.5 1.5 0 0 1-1.5 1.5H14v-6l-2-2-2 2v6H5.5A1.5 1.5 0 0 1 4 19z' fill='%23bfe59a'/%3E%3C/svg%3E" />
   <link rel="preload" href="./vendor/fonts/outfit-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="modulepreload" href="./vendor/three/build/three.core.js" />
   <link rel="modulepreload" href="./vendor/three/build/three.module.js" />
   <link rel="stylesheet" href="./css/domus.css" />
+  <!-- Tablet de parede (/) ou operador no PC local (/operador): decidido antes do primeiro desenho -->
+  <script>document.documentElement.classList.add(location.pathname.replace(/\/$/, '') === '/operador' ? 'op' : 'tablet');</script>
 </head>
 <body>
+  <!-- ?debug=1 → mostra no próprio ecrã os erros de JavaScript (útil no tablet, onde não há consola) -->
+  <script>
+    (function () {
+      if (!/[?&]debug=1/.test(location.search)) return;
+      var box = null;
+      function show(msg) {
+        if (!box) {
+          box = document.createElement('div');
+          box.style.cssText = 'position:fixed;left:8px;right:8px;bottom:8px;z-index:99999;max-height:40vh;overflow:auto;' +
+            'background:rgba(20,0,0,.88);color:#ffd2c8;font:12px/1.4 monospace;padding:8px 10px;border-radius:10px;white-space:pre-wrap';
+          document.body.appendChild(box);
+        }
+        var line = document.createElement('div');
+        line.textContent = new Date().toLocaleTimeString() + '  ' + msg;
+        box.appendChild(line);
+      }
+      window.addEventListener('error', function (e) {
+        show('ERRO: ' + (e.message || (e.target && (e.target.src || e.target.href)) || e) +
+          (e.filename ? '  @ ' + e.filename.split('/').pop() + ':' + e.lineno + ':' + e.colno : ''));
+      }, true);
+      window.addEventListener('unhandledrejection', function (e) {
+        show('PROMESSA: ' + (e.reason && (e.reason.stack || e.reason.message) || e.reason));
+      });
+      var ce = console.error;
+      console.error = function () { show('console.error: ' + Array.prototype.join.call(arguments, ' ')); ce.apply(console, arguments); };
+      var cw = console.warn;
+      console.warn = function () { show('aviso: ' + Array.prototype.join.call(arguments, ' ')); cw.apply(console, arguments); };
+      show('debug ativo · ' + innerWidth + '×' + innerHeight + ' @' + devicePixelRatio + ' · ' + navigator.userAgent.replace(/.*\) /, ''));
+    })();
+  </script>
   <!-- Ícones (sprite SVG, traço 1.6) -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <defs>
@@ -45,6 +79,9 @@
       <symbol id="i-storm" viewBox="0 0 24 24"><path d="M7 14h10.5a3.6 3.6 0 0 0 .4-7.2 5 5 0 0 0-9.6 1.1A3 3 0 0 0 7 14zM12.5 15.5l-2 3.5h3l-2 3.5"/></symbol>
       <symbol id="i-fog" viewBox="0 0 24 24"><path d="M4 10h16M6 14h12M4 18h16M8 6h8"/></symbol>
       <symbol id="i-snowflake" viewBox="0 0 24 24"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/></symbol>
+      <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 7.6-1.7M12 14.5v2.5"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+      <symbol id="i-hand" viewBox="0 0 24 24"><path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V11M12 10V4.5a1.5 1.5 0 0 1 3 0V11M15 10.5V6.5a1.5 1.5 0 0 1 3 0v7a7 7 0 0 1-7 7h-.5a6 6 0 0 1-4.6-2.2L3.5 15.5a1.6 1.6 0 0 1 2.4-2.1L9 16V7.5a1.5 1.5 0 0 0-3 0"/></symbol>
       <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3M12 14.5v2.5"/></symbol>
       <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6.5 8h11v3a5.5 5.5 0 0 1-11 0zM12 16.5V21"/></symbol>
       <symbol id="i-cam" viewBox="0 0 24 24"><rect x="3" y="7" width="13" height="10" rx="2"/><path d="m16 11 5-3v8l-5-3"/></symbol>
@@ -54,6 +91,8 @@
       <symbol id="i-hub" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="9" rx="2.5"/><path d="M8 12.5h.01M12 12.5h.01M16 12.5h.01M9 8 7.5 5M15 8l1.5-3"/></symbol>
       <symbol id="i-heat" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="3"/><path d="M12 16a2 2 0 0 0 2-2c0-1.5-2-3.5-2-3.5s-2 2-2 3.5a2 2 0 0 0 2 2zM10 6.5h4"/></symbol>
       <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+      <symbol id="i-washer" viewBox="0 0 24 24"><rect x="4.5" y="3" width="15" height="18" rx="2"/><path d="M4.5 7.5h15M7.5 5.2h.01M10 5.2h.01"/><circle cx="12" cy="14" r="4"/><path d="M9.6 14.6c1-.9 1.8.3 2.4-.2s1.4-.7 2.4.2"/></symbol>
+      <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 3h6l-1 6 4 3v2H6v-2l4-3zM12 14v7"/></symbol>
       <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></symbol>
     </defs>
   </svg>
@@ -77,7 +116,7 @@
 
     <button class="glass pill eco-pill" id="energy-open" title="Abrir energia">
       <span class="pill-ic"><svg><use href="#i-bolt"/></svg></span>
-      <span>Solar <strong id="solar-kw">3.45 kW</strong> · Casa <strong id="load-w">840 W</strong></span>
+      <span>Solar <strong id="solar-kw">—</strong> · Casa <strong id="load-w">—</strong><span id="car-seg" hidden> · Carro <strong id="car-kw"></strong></span></span>
     </button>
 
     <div class="topbar-right">
@@ -116,10 +155,19 @@
           <span class="chip lime"><svg><use href="#i-sun"/></svg>6,55 kWp solar</span>
         </div>
       </div>
-      <div class="energy-big"><span id="energy-kwh">12.4</span><small>kWh</small></div>
+      <div class="energy-big"><span id="energy-kwh">—</span><small>kWh</small></div>
       <svg class="step-chart" id="energy-chart" viewBox="0 0 260 96" preserveAspectRatio="none"></svg>
       <div class="chart-axis"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
-      <div class="chart-note" id="energy-note">perfil de exemplo</div>
+      <div class="chart-note" id="energy-note"></div>
+    </article>
+
+    <!-- Acesso rápido: dispositivos reais marcados "quick" em config/devices.json -->
+    <article class="glass card quick-card">
+      <div class="card-head">
+        <span class="round-ic"><svg><use href="#i-home"/></svg></span>
+        <h3>Acesso rápido</h3>
+      </div>
+      <div class="quick-grid" id="quick-grid"></div>
     </article>
 
     <article class="glass card comfort-card">
@@ -134,7 +182,7 @@
             <circle class="ring-fill" id="ring-fill" cx="60" cy="60" r="50" pathLength="100"/>
           </svg>
           <div class="ring-val">
-            <span id="indoor-temp">22.0°</span>
+            <span id="indoor-temp">—</span>
             <small id="ring-target">Alvo 22.5°C</small>
           </div>
         </div>
@@ -146,7 +194,7 @@
         </div>
       </div>
       <div class="chip-row">
-        <span class="chip"><svg><use href="#i-drop"/></svg><span id="humidity">48% HR</span></span>
+        <span class="chip"><svg><use href="#i-drop"/></svg><span id="humidity">—</span></span>
       </div>
     </article>
   </section>
@@ -161,8 +209,8 @@
       </div>
     </div>
     <div class="chip-row">
-      <span class="chip"><svg><use href="#i-thermo"/></svg><span id="chip-temp">22.0 °C</span></span>
-      <span class="chip"><svg><use href="#i-drop"/></svg><span id="chip-hum">48%</span></span>
+      <span class="chip"><svg><use href="#i-thermo"/></svg><span id="chip-temp">—</span></span>
+      <span class="chip"><svg><use href="#i-drop"/></svg><span id="chip-hum">—</span></span>
       <span class="chip"><svg><use href="#i-bulb"/></svg><span id="chip-on">0 ligados</span></span>
     </div>
 
@@ -203,28 +251,40 @@
       <button class="scene" onclick="runScene('em_casa')">
         <span class="scene-ic"><svg><use href="#i-home"/></svg></span>
         <span class="scene-name">Em casa</span>
-        <span class="scene-sub">Cena do SmartThings</span>
+        <span class="scene-sub">Cena da SmartThings</span>
         <span class="scene-go"><svg><use href="#i-arrow"/></svg></span>
       </button>
       <button class="scene" onclick="runScene('cinema_suite')">
         <span class="scene-ic"><svg><use href="#i-film"/></svg></span>
         <span class="scene-name">Cinema Suíte</span>
-        <span class="scene-sub">Cena do SmartThings</span>
+        <span class="scene-sub">Cena da SmartThings</span>
         <span class="scene-go"><svg><use href="#i-arrow"/></svg></span>
       </button>
       <button class="scene" onclick="runScene('sala')">
         <span class="scene-ic"><svg><use href="#i-sofa"/></svg></span>
         <span class="scene-name">Modo Sala</span>
-        <span class="scene-sub">Cena do SmartThings</span>
+        <span class="scene-sub">Cena da SmartThings</span>
         <span class="scene-go"><svg><use href="#i-arrow"/></svg></span>
       </button>
     </div>
   </section>
 
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
   <!-- Definições: mostrar/ocultar + preferências (guardadas no tablet) -->
   <aside id="settings-panel" class="glass card settings-panel" hidden>
-    <div class="ev-card-head"><span>Definições</span><span class="muted">guardadas neste tablet</span></div>
+    <div class="ev-card-head"><span>Definições</span><span class="muted">aplicadas ao tablet</span></div>
     <div id="settings-list"></div>
+  </aside>
+
+  <!-- Ficha do aparelho: leituras e controlos extra que vêm da SmartThings -->
+  <aside id="dev-sheet" class="glass card dev-sheet" hidden>
+    <header class="ds-head">
+      <span class="round-ic"><svg><use id="ds-ic" href="#i-gear"/></svg></span>
+      <div class="ds-title"><b id="ds-name"></b><small id="ds-sub"></small></div>
+      <button class="glass icon-btn ds-close" id="ds-close" aria-label="Fechar">✕</button>
+    </header>
+    <div id="ds-body"></div>
   </aside>
 
   <!-- Animais (simulado até haver câmaras com deteção e o Petkit ligados ao Home Assistant) -->
@@ -268,11 +328,12 @@
           <h2>Energia</h2>
           <span class="muted" id="ev-sub">Casa E · 6,55 kWp</span>
         </div>
-        <span class="chip sim-chip"><svg><use href="#i-auto"/></svg>Dados simulados · sem inversor nem contador</span>
+        <span class="chip sim-chip" id="ev-sim-chip" hidden><svg><use href="#i-auto"/></svg>Dados simulados · sem inversor nem contador</span>
       </div>
       <button class="icon-btn light" id="energy-close" aria-label="Fechar">✕</button>
     </header>
 
+    <p class="ev-empty glass card">Sem dados de energia. Liga o inversor Fox-ESS (Modbus) e um contador ao Home Assistant. Para ver a simulação, abre com <code>?sim=1</code>.</p>
     <div class="ev-grid">
       <article class="glass card ev-flow">
         <div class="ev-card-head"><span>Agora</span><span class="muted" id="ev-now-time"></span></div>

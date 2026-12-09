@@ -134,8 +134,9 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
    * openings: [{ x0, x1, y0, y1 }] — o resto da parede é preenchido até à altura h.
    */
   function addFacadeWall(group, z, h, openings, mat = matOliveWall, t = 0.22) {
-    const xMin = -W / 2 - 0.22;
-    const xMax = W / 2 + 0.22;
+    // entre as faces interiores das lâminas: sem faces coplanares com elas (evita "z-fighting" a piscar)
+    const xMin = -W / 2;
+    const xMax = W / 2;
     const cuts = [xMin, xMax];
     openings.forEach(o => cuts.push(o.x0, o.x1));
     const xs = [...new Set(cuts)].sort((a, b) => a - b);
@@ -165,6 +166,8 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
     full.userData.bakeRoot = true;
     full.visible = false;
     group.add(cut, full);
+    // as lâminas cobrem também a espessura das fachadas (cantos fechados, sem sobreposição coplanar)
+    finLength = Math.max(finLength, L + 0.44);
 
     addBox(cut, 0.22, H, finLength, -W / 2 - 0.11, H / 2, 0, matFacadeWhite);
     addBox(cut, 0.22, H, finLength, W / 2 + 0.11, H / 2, 0, matFacadeWhite);
@@ -229,20 +232,75 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
     }
   }
 
-  // Escada reta (16 espelhos) para o piso de cima, com corrimão em vidro
-  function addStraightStair(group) {
+  // Escada reta (16 espelhos) para o piso de cima, fechada entre a empena e a parede da escada
+  // (fotos da obra): cobertores e espelhos em nogueira, rodapé branco recortado em degraus dos dois
+  // lados e, na empena (à esquerda de quem sobe), corrimão branco embutido com fita LED por baixo
+  // que ilumina a parede. `ext`: a luz na parede vai para as paredes inteiras (ext.full); o corrimão
+  // fica sempre, também na vista de piso (ver a nota junto ao corrimão).
+  const matStairGlow = new THREE.MeshBasicMaterial({
+    color: 0xffe7bf, transparent: true, depthWrite: false, opacity: 0.55,
+    side: THREE.DoubleSide,                        // vê-se de fora, através da empena fantasma da vista Casa
+    map: (() => {
+      const c = document.createElement('canvas');
+      c.width = 4; c.height = 64;
+      const g = c.getContext('2d');
+      const gr = g.createLinearGradient(0, 0, 0, 64);
+      gr.addColorStop(0, 'rgba(255,255,255,1)');
+      gr.addColorStop(0.35, 'rgba(255,255,255,0.35)');
+      gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 4, 64);
+      return new THREE.CanvasTexture(c);
+    })()
+  });
+  matStairGlow.userData.ro = -1.9;                 // desenhada depois da empena fantasma (RO_GLOW em app.js)
+  const matLedStrip = new THREE.MeshStandardMaterial({ color: 0xfff4e0, emissive: 0xffe2b0, emissiveIntensity: 1.1, roughness: 0.6 });
+  function addStraightStair(group, ext) {
     const w = STAIR.x1 - STAIR.x0;
     const x = (STAIR.x0 + STAIR.x1) / 2;
+    const SK_H = 0.07;                                // altura do rodapé acima do degrau
+    const SK_T = 0.012;                               // saliência do rodapé
+    const skirtX = [STAIR.x0 + SK_T / 2, STAIR.x1 - 0.06 - SK_T / 2];   // empena | parede da escada
     for (let i = 0; i < 15; i++) {
       const top = (i + 1) * RISE;
       const z = STAIR.zBottom - i * TREAD - TREAD / 2;
+      const zr = z + TREAD / 2;                       // face do espelho
       addBox(group, w - 0.04, 0.05, TREAD + 0.02, x, top - 0.025, z, matOakFloor);
-      addBox(group, w - 0.06, RISE, 0.03, x, top - RISE / 2, z + TREAD / 2, matWall);
+      addBox(group, w - 0.06, RISE - 0.05, 0.03, x, top - 0.05 - (RISE - 0.05) / 2, zr - 0.005, matOakFloor);
+      skirtX.forEach(sx => {
+        addBox(group, SK_T, SK_H, TREAD, sx, top + SK_H / 2, z, matWall);                    // ao longo do cobertor
+        addBox(group, SK_T, RISE + SK_H, SK_H, sx, top - RISE + (RISE + SK_H) / 2, zr + SK_H / 2, matWall);   // ao longo do espelho
+      });
     }
-    // Pernas/longarina lateral branca do lado da empena
-    const run = STAIR.zBottom - STAIR.zTop;
-    const stringer = addBox(group, 0.06, 0.30, Math.hypot(run, FH) , STAIR.x0 + 0.05, FH / 2 - 0.05, (STAIR.zBottom + STAIR.zTop) / 2, matWall);
-    stringer.rotation.x = Math.atan2(FH, run);
+
+    // Corrimão: segue a linha dos focinhos a 0,90 m, do 1.º ao último degrau. Fica sempre (na vista
+    // de piso lê-se como o corrimão da escada); a luz na parede só com as paredes inteiras (ext.full),
+    // porque acima do corte de 1,15 m não há parede para iluminar
+    const slope = Math.atan2(RISE, TREAD);
+    const railX = STAIR.x0 + 0.035;
+    const railY = z => 0.90 + RISE + (STAIR.zBottom - z) / TREAD * RISE;   // a meio da secção
+    const z0 = STAIR.zBottom - 0.15;
+    const z1 = STAIR.zTop + 0.25;
+    const len = (z0 - z1) / Math.cos(slope);
+    const zm = (z0 + z1) / 2;
+    const rail = addBox(group, 0.07, 0.10, len, railX, railY(zm), zm, matWall);
+    rail.rotation.x = slope;
+    const led = addBox(group, 0.03, 0.008, len, railX, railY(zm) - 0.054, zm, matLedStrip);
+    led.rotation.x = slope;
+    led.castShadow = false;
+    if (!ext) return;
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), matStairGlow);
+    const pos = glow.geometry.attributes.position;
+    const gx = STAIR.x0 + 0.004;
+    const gTop = z => railY(z) - 0.06;
+    // cantos: cima-esq., cima-dir., baixo-esq., baixo-dir. (virado para dentro, +x)
+    [[z0, gTop(z0)], [z1, gTop(z1)], [z0, gTop(z0) - 0.5], [z1, gTop(z1) - 0.5]].forEach(([zz, yy], k) => pos.setXYZ(k, gx, yy, zz));
+    pos.needsUpdate = true;
+    glow.geometry.computeVertexNormals();
+    glow.geometry.computeBoundingSphere();
+    glow.castShadow = false;
+    glow.receiveShadow = false;
+    ext.full.add(glow);
   }
 
   // Laje saliente branca (faixa horizontal característica da fachada)
@@ -381,6 +439,30 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
     anchor(key, body);
   }
 
+  // Cortinado em onda (S): plano com dobras sinusoidais, preso a um bordo. A app anima a largura
+  // (aberto = franzido junto ao bordo, fechado = estendido) e a profundidade das dobras.
+  // panels: [bordoX, sentido (+1/-1), larguraAberta, larguraFechada]
+  const waveGeo = (() => {
+    const g = new THREE.PlaneGeometry(1, 2.30, 64, 1);
+    g.translate(0.5, 0, 0);                     // x de 0 (bordo preso) a 1 (bordo livre)
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin(p.getX(i) * Math.PI * 2 * 7) * 0.5);
+    g.computeVertexNormals();
+    return g;
+  })();
+  function addWaveCurtains(group, key, panels, z, mat) {
+    const list = panels.map(([edge, dir, openW, closedW]) => {
+      const m = new THREE.Mesh(waveGeo, mat);
+      m.position.set(edge, 1.20, z);
+      m.userData = { key, openW, closedW, dir };
+      m.scale.set(openW * dir, 1, 0.09);        // começa aberto; a app ajusta ao estado
+      m.castShadow = false;
+      group.add(m);
+      interactiveMeshes.push(m);
+      return m;
+    });
+    sceneObjects[key] = Object.assign(sceneObjects[key] || {}, { mesh: list[0], panels: list, curtainT: 1 });
+  }
   function addAC(group, key, x, y, z, rotY) {
     const mesh = addBox(group, 0.95, 0.28, 0.22, x, y, z, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25 }));
     mesh.rotation.y = rotY;
@@ -448,7 +530,7 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   addBox(p1, 0.70, 2.40, 1.74, -0.52, 1.20, 5.78, matWoodPanel);
   addBox(p1, 0.64, 2.40, 1.15, -0.49, 1.20, 4.27, matWoodPanel);
 
-  addStraightStair(p1);
+  addStraightStair(p1, ext1);
 
   // WC (2,10 × 1,00): base de duche, sanita, lavatório suspenso
   addBox(p1, 2.16, 0.02, 1.10, 1.97, 0.13, -0.36, matCeramic);
@@ -485,6 +567,8 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
     anchor('wallbox_eqe', body);
     sceneObjects.wallbox_eqe.led = led;
   }
+  // Fox-ESS EP12 (bateria da casa) na garagem, junto ao carregador
+  anchor('bateria_ep12', addBox(p1, 0.20, 1.00, 0.60, W / 2 - 0.13, 0.62, -2.60, new THREE.MeshStandardMaterial({ color: 0xd9dadc, roughness: 0.4, metalness: 0.1 })));
   addCamera(p1, 'camara_entrada', 2.92, 1.72, 12.30, Math.PI);                              // câmara do jardim
 
   addLight(p1, 'luz_sala_rc', 1.2, 1.95, 3.4, 0xffdca8);
@@ -513,7 +597,7 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   addBalconyRailing(p2, W, 0, 7.60);
   addBalconyRailing(p2, W, 0, -7.60);
 
-  addStraightStair(p2);
+  addStraightStair(p2, ext2);
   // Parede da escada revestida a nogueira, alta (peça de destaque da sala, como na referência)
   partition(p2, 'x', STAIR.x1, -0.35, 3.55, [], 2.60, matWoodPanel);
 
@@ -530,8 +614,8 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   addBox(p2, 2.22, 0.02, 2.40, -1.94, 0.13, -5.43, matCeramic);
   addBox(p2, 0.60, 0.85, 0.55, -1.15, 0.47, -4.55, matWhiteMatte);
   addBox(p2, 0.45, 0.10, 0.40, -1.15, 0.85, -4.55, matPillow);
-  addBox(p2, 0.60, 0.85, 0.60, -1.15, 0.47, -5.15, matPillow);
-  addBox(p2, 0.60, 0.85, 0.60, -1.15, 0.47, -5.75, matSilverMetal);
+  anchor('maquina_roupa', addBox(p2, 0.60, 0.85, 0.60, -1.15, 0.47, -5.15, matPillow));        // Bespoke AI lavar
+  anchor('maquina_secar', addBox(p2, 0.60, 0.85, 0.60, -1.15, 0.47, -5.75, matSilverMetal));   // Bespoke AI secar
   anchor('bomba_calor_aqs', addCylinder(p2, 0.28, 1.70, -1.15, 0.97, -6.30, matPillow));   // Ecoforest AQS
   // Petkit Pura Max 2 (caixa de areia automática) + câmara Pet Care
   anchor('petkit', addCylinder(p2, 0.30, 0.60, -2.55, 0.43, -5.65, matWhiteMatte));
@@ -539,16 +623,21 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   addCamera(p2, 'camara_petcare', -1.15, 1.00, -5.15, -Math.PI / 2);
 
   // Sala (frente): TV na empena, sofá em L cinzento-claro, mesas de centro redondas sobrepostas
-  const matSofaGrey = new THREE.MeshStandardMaterial({ color: 0xd2cdc6, roughness: 0.95 });
+  const matSofaGrey = new THREE.MeshStandardMaterial({ color: 0xe2d9ca, roughness: 0.95 });   // creme (fotos 12/2026)
   const matThrow = new THREE.MeshStandardMaterial({ color: 0x8d8780, roughness: 0.95 });
   const matStone = new THREE.MeshStandardMaterial({ color: 0xcfc9c0, roughness: 0.6 });
   const matBronze = new THREE.MeshStandardMaterial({ color: 0x6f665c, roughness: 0.45, metalness: 0.5 });
   // Sala: TV Samsung 85" suspensa na parede (sem painel) + móvel suspenso por baixo
-  addBox(p2, 0.035, 1.09, 1.89, W / 2 - 0.035, 1.38, 4.05, matBlackGlass);           // TV 85" (1,89 × 1,09 m)
+  anchor('tv_sala', addBox(p2, 0.035, 1.09, 1.89, W / 2 - 0.035, 1.38, 4.05, matBlackGlass.clone()));   // TV 85" (1,89 × 1,09 m)
   addBox(p2, 0.01, 1.05, 1.85, W / 2 - 0.055, 1.38, 4.05, new THREE.MeshStandardMaterial({ color: 0x0a0b0d, roughness: 0.08, metalness: 0.2 }));
   addBox(p2, 0.40, 0.30, 2.40, W / 2 - 0.21, 0.47, 4.05, matWalnut);                   // móvel suspenso
   // Sofá em L cinzento-claro, tapete e mesas de centro (como antes)
-  addBox(p2, 3.10, 0.02, 3.10, 1.15, 0.13, 3.75, matRug);                 // tapete de lã natural
+  // tapete creme com manchas verde-sálvia (foto da sala, 12/2026)
+  const matRugSala = new THREE.MeshStandardMaterial({
+    map: createMarbleTexture({ base: '#e6dfd2', vein: 'rgba(86, 102, 72, 0.9)', fine: 'rgba(120, 132, 100, 0.45)' }),
+    roughness: 0.97
+  });
+  addBox(p2, 3.10, 0.02, 3.10, 1.15, 0.13, 3.75, matRugSala);
   addBox(p2, 0.96, 0.42, 3.50, -0.37, 0.35, 3.60, matSofaGrey);           // sofá principal
   addBox(p2, 0.22, 0.40, 3.50, -0.76, 0.74, 3.60, matSofaGrey);           // costas
   addBox(p2, 0.96, 0.26, 0.22, -0.37, 0.69, 5.24, matSofaGrey);           // braço
@@ -556,16 +645,46 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   [2.55, 3.25, 3.95, 4.65].forEach(pz => addBox(p2, 0.16, 0.36, 0.48, -0.56, 0.75, pz, matSofaGrey));
   addBox(p2, 0.14, 0.30, 0.42, -0.56, 0.72, 4.30, matThrow);              // almofada escura
   addBox(p2, 0.55, 0.03, 0.70, 0.55, 0.58, 2.45, matThrow);               // manta
-  addCylinder(p2, 0.42, 0.04, 1.30, 0.42, 4.05, matStone);                // mesa de centro alta (pedra)
-  addCylinder(p2, 0.04, 0.30, 1.30, 0.26, 4.05, matBronze);
-  addCylinder(p2, 0.34, 0.03, 1.55, 0.30, 4.55, matBronze);               // mesa baixa (bronze)
-  addCylinder(p2, 0.035, 0.18, 1.55, 0.20, 4.55, matBronze);
+  // mesas de centro (fotos): alta com tampo branco e pés dourados cruzados, baixa em nogueira
+  addCylinder(p2, 0.42, 0.04, 1.30, 0.46, 4.05, matMarble);
+  [0, Math.PI / 3, (2 * Math.PI) / 3].forEach(a => {
+    const leg = addBox(p2, 0.74, 0.02, 0.02, 1.30, 0.44, 4.05, matGold);   // aro sob o tampo
+    leg.rotation.y = a;
+  });
+  [0.3, 2.4, 4.5].forEach(a => addBox(p2, 0.02, 0.32, 0.02, 1.30 + Math.cos(a) * 0.36, 0.28, 4.05 + Math.sin(a) * 0.36, matGold));
+  addCylinder(p2, 0.34, 0.03, 1.55, 0.31, 4.55, matWalnut);               // mesa baixa (nogueira)
+  [1.0, 3.1, 5.2].forEach(a => addBox(p2, 0.02, 0.18, 0.02, 1.55 + Math.cos(a) * 0.28, 0.21, 4.55 + Math.sin(a) * 0.28, matGold));
+  // Árvore de Natal nevada ao canto junto à varanda (só de dezembro a 6 de janeiro)
+  const today = new Date();
+  if (today.getMonth() === 11 || (today.getMonth() === 0 && today.getDate() <= 6)) {
+    const matTree = new THREE.MeshStandardMaterial({ color: 0x9fb39a, roughness: 0.95 });   // verde polvilhado de branco
+    const matBulb = new THREE.MeshStandardMaterial({ color: 0xfff1c9, emissive: 0xffd98a, emissiveIntensity: 1.6 });
+    const tx = W / 2 - 0.50;
+    const tz = ZF - 0.75;
+    [[0.52, 0.70, 0.55], [0.40, 0.60, 0.95], [0.27, 0.50, 1.30]].forEach(([r, h, y]) => {
+      const c = new THREE.Mesh(new THREE.ConeGeometry(r, h, 14), matTree);
+      c.position.set(tx, 0.13 + y, tz);
+      c.castShadow = c.receiveShadow = true;
+      p2.add(c);
+    });
+    addCylinder(p2, 0.04, 0.25, tx, 0.25, tz, matWalnut);
+    const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.07), matGold);
+    star.position.set(tx, 1.72, tz);
+    p2.add(star);
+    const bulbGeo = new THREE.SphereGeometry(0.018, 6, 4);
+    for (let i = 0; i < 40; i++) {
+      const t = i / 40;
+      const y = 0.45 + t * 1.15;
+      const r = 0.50 * (1 - t) + 0.06;
+      const a = i * 2.4;
+      const b = new THREE.Mesh(bulbGeo, matBulb);
+      b.position.set(tx + Math.cos(a) * r, 0.13 + y, tz + Math.sin(a) * r);
+      p2.add(b);
+    }
+  }
   // Cortinados leves junto ao envidraçado
   const matSheer = new THREE.MeshStandardMaterial({ color: 0xefe7db, roughness: 1, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
-  [2.78, -0.02].forEach((cx, i) => {
-    const c = addBox(p2, 0.50, 2.30, 0.05, cx, 1.20, ZF - 0.22, matSheer);
-    if (i === 0) anchor('cortina_sala', c);
-  });
+  addWaveCurtains(p2, 'cortina_sala', [[3.05, -1, 0.50, 1.62], [-0.15, 1, 0.50, 1.62]], ZF - 0.22, matSheer);
   // Roborock Qrevo ProX (na base, junto ao móvel da TV) + Smart Home Hub
   anchor('roborock', addCylinder(p2, 0.18, 0.10, 2.55, 0.18, 2.55, new THREE.MeshStandardMaterial({ color: 0x2b2c2f, roughness: 0.35, metalness: 0.2 })));
   anchor('smart_hub', addBox(p2, 0.14, 0.05, 0.14, W / 2 - 0.25, 0.445, 3.30, matWhiteMatte));
@@ -702,7 +821,7 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   // Parede TV (empena nascente, fotos reais): painel greige flutuante com LED frio por trás,
   // nicho para a TV, móvel suspenso branco com tampo grosso em nogueira
   addBox(p3, 0.05, 1.42, 2.40, W / 2 - 0.10, 1.58, bedZ, new THREE.MeshStandardMaterial({ color: 0xd9d3c9, roughness: 0.85 }));
-  addBox(p3, 0.03, 0.72, 1.25, W / 2 - 0.14, 1.60, bedZ, matBlackGlass);   // TV
+  anchor('tv_suite', addBox(p3, 0.03, 0.72, 1.25, W / 2 - 0.14, 1.60, bedZ, matBlackGlass.clone()));   // TV 65"
   addBox(p3, 0.42, 0.30, 2.40, W / 2 - 0.21, 0.56, bedZ, matWhiteMatte);   // móvel suspenso
   addBox(p3, 0.44, 0.08, 2.44, W / 2 - 0.22, 0.75, bedZ, matWalnut);      // tampo nogueira
   addLight(p3, 'led_painel_tv', W / 2 - 0.05, 1.58, bedZ, 0x9fd8ff, 0.02, 1.56, 2.54, 4.8);
@@ -745,12 +864,17 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   addOpeningBlind(p3, 'estore_suite', 0.98, 2.08, ZF + 0.12);
   // Cortinados da suíte (Suite Curtain)
   const matSheer3 = new THREE.MeshStandardMaterial({ color: 0xefe7db, roughness: 1, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
-  anchor('cortina_suite', addBox(p3, 0.45, 2.30, 0.05, 2.40, 1.20, ZF - 0.22, matSheer3));
-  addBox(p3, 0.45, 2.30, 0.05, -2.30, 1.20, ZF - 0.22, matSheer3);
+  addWaveCurtains(p3, 'cortina_suite', [[2.625, -1, 0.45, 1.66], [-2.525, 1, 0.45, 1.69]], ZF - 0.22, matSheer3);
   addOpeningBlind(p3, 'estore_suite', -1.95, -0.85, ZF + 0.12);      // 2.º vão da suíte
   addOpeningBlind(p3, 'estore_q1', 0.90, 2.00, ZB - 0.12);
   addOpeningBlind(p3, 'estore_q2', -1.95, -0.85, ZB - 0.12);
   addAC(p3, 'ac_suite', -2.92, 1.95, bedZ, Math.PI / 2);
+  // Quartos: AC por cima da cabeceira (Quarto Esq. do lado do estore_q1, x > 0), TV LG 50" no
+  // quarto direito, na parede em frente à cama, e base do aspirador Xiaomi no corredor
+  addAC(p3, 'ac_q1', W / 2 - 0.13, 1.95, -4.75, -Math.PI / 2);
+  addAC(p3, 'ac_q2', -W / 2 + 0.13, 1.95, -4.75, Math.PI / 2);
+  anchor('tv_quarto', addBox(p3, 0.03, 0.64, 1.11, -0.05, 1.30, -4.75, matBlackGlass.clone()));
+  anchor('xiaomi_aspirador', addCylinder(p3, 0.17, 0.10, 0.80, 0.18, -1.78, new THREE.MeshStandardMaterial({ color: 0xf2f2f0, roughness: 0.35 })));
 
   const exteriors = { 1: ext1, 2: ext2, 3: ext3 };
 

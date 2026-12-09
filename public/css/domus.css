@@ -299,6 +299,9 @@ body.low-power .glass {
   padding: 0 16px;
   gap: 8px;
   font-variant-numeric: tabular-nums;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .clock #clock-time { font-size: 1.05rem; font-weight: 500; }
@@ -649,6 +652,9 @@ body.low-power .glass {
 }
 
 .dev-tile.active .dev-ic { background: var(--lime); color: #23261f; }
+.dev-tile.done { border-color: rgba(191, 229, 154, 0.55); }
+.dev-tile.done .dev-ic { background: var(--lime); color: #23261f; animation: done-pulse 2.4s ease-in-out 6; }
+@keyframes done-pulse { 50% { box-shadow: 0 0 0 6px rgba(191, 229, 154, 0.18); } }
 .dev-tile.active.t-ac .dev-ic { background: var(--ice); }
 .dev-tile.active.t-light .dev-ic { background: var(--amber); }
 
@@ -1429,3 +1435,360 @@ body.intro .left-col { opacity: 0; transform: translateX(-28px); }
 body.intro .right-col { opacity: 0; transform: translateX(28px); }
 body.intro .bottom-row { opacity: 0; transform: translateY(28px); }
 body.intro .topbar { opacity: 0; transform: translateY(-16px); }
+
+/* =====================================================================
+   Tablet de parede (/) vs operador no PC local (/operador)
+   O tablet só tem controlo rápido; energia, animais, definições e planeados ficam no operador.
+   ===================================================================== */
+html.tablet .energy-card,
+html.tablet #energy-view,
+html.tablet #pets-view,
+html.tablet #pets-open,
+html.tablet #settings-open,
+html.tablet:not(.settings-unlocked) #settings-panel,   /* no tablet: toque longo de 2 s no relógio */
+html.tablet .zone-card.planned,
+html.tablet body.no-ac #climate-modes { display: none !important; }
+html.op .quick-card { display: none !important; }   /* no PC está tudo no painel do piso */
+
+/* resumo de energia: só leitura no tablet */
+html.tablet .eco-pill { cursor: default; pointer-events: none; }
+html.op .eco-pill::after { content: '›'; margin-left: 2px; color: var(--muted); font-size: 1.1rem; line-height: 1; }
+
+/* pisos: alvos maiores para o dedo */
+html.tablet .seg { padding: 5px; }
+html.tablet .floor-btn { height: 46px; padding: 0 20px; font-size: 0.95rem; }
+
+/* clima sem AC instalado: só a leitura, centrada e maior */
+html.tablet body.no-ac .comfort-body { justify-content: center; }
+html.tablet body.no-ac .comfort-card .chip-row { justify-content: center; }
+
+/* ---------- Acesso rápido ---------- */
+.quick-card { display: flex; flex-direction: column; gap: 12px; }
+.quick-card[hidden] { display: none; }
+.quick-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.quick {
+  --c: var(--lime);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 6px 10px;
+  border-radius: var(--r-lg);
+  background: var(--glass-2);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  transition: background 0.25s, border-color 0.25s, transform 0.15s cubic-bezier(.3, .7, .4, 1);
+  animation: rise-in 0.5s cubic-bezier(.2, .8, .2, 1) backwards;   /* backwards: o :active continua a escalar */
+  animation-delay: calc(var(--i, 0) * 45ms + 120ms);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+.quick.t-lock { --c: var(--ice); }
+.quick.t-heater { --c: #f3a97a; }
+.quick:active, .quick.holding { transform: scale(0.95); }
+.quick:disabled { opacity: 0.5; }
+.quick.active {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.17), rgba(255, 255, 255, 0.06));
+  border-color: var(--line-2);
+}
+.quick-ic {
+  position: relative;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--muted);
+  transition: background 0.3s, color 0.3s, box-shadow 0.3s;
+}
+.quick.active .quick-ic {
+  background: var(--c);
+  color: #23261f;
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--c) 18%, transparent), 0 8px 22px color-mix(in srgb, var(--c) 35%, transparent);
+}
+.quick-glyph { width: 26px; height: 26px; }
+.quick-ring {
+  position: absolute;
+  inset: -5px;
+  width: calc(100% + 10px);
+  height: calc(100% + 10px);
+  transform: rotate(-90deg);
+  fill: none;
+  stroke: var(--c);
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  stroke-dasharray: 100 100;
+  stroke-dashoffset: 100;
+  transition: stroke-dashoffset 0.2s ease-out;
+  pointer-events: none;
+}
+.quick.holding .quick-ring { stroke-dashoffset: 0; transition: stroke-dashoffset 0.65s linear; }
+.quick.fired .quick-ic { animation: pop 0.5s cubic-bezier(.2, .9, .3, 1.4); }
+.quick-name { font-size: 0.86rem; font-weight: 500; margin-top: 4px; }
+.quick-meta { font-size: 0.72rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.quick.active .quick-meta { color: var(--ink); }
+
+/* a porta e o portão no painel do piso também pedem toque longo */
+.dev-tile.holding { transform: scale(0.96); border-color: rgba(191, 229, 154, 0.55); }
+.dev-tile.fired .dev-ic { animation: pop 0.5s cubic-bezier(.2, .9, .3, 1.4); }
+
+/* ---------- Entrada escalonada dos cartões ao mudar de piso ---------- */
+.dev-tile.enter, .grid-sep.enter {
+  animation: rise-in 0.42s cubic-bezier(.2, .8, .2, 1) backwards;
+  animation-delay: calc(var(--i, 0) * 35ms);
+}
+.dev-tile { user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+.dev-tile .toggle::after { transition: transform 0.28s cubic-bezier(.3, 1.4, .5, 1); }
+.room-titles.swap { animation: fade-slide 0.4s cubic-bezier(.2, .8, .2, 1); }
+
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes fade-slide {
+  from { opacity: 0; transform: translateX(10px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.14); }
+  100% { transform: scale(1); }
+}
+
+/* ---------- Aviso de confirmação ---------- */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--edge) + var(--bottom-h) + 14px);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 18px 8px 8px;
+  border-radius: 99px;
+  background: rgba(36, 33, 30, 0.9);
+  border: 1px solid var(--line);
+  box-shadow: 0 16px 36px rgba(20, 14, 8, 0.35);
+  font-size: 0.92rem;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translate(-50%, 12px) scale(0.96);
+  transition: opacity 0.25s, transform 0.3s cubic-bezier(.2, .8, .2, 1);
+  pointer-events: none;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
+.toast-ic {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--lime);
+  color: #23261f;
+}
+.toast-ic svg { width: 17px; height: 17px; }
+.toast.err .toast-ic { background: var(--amber); }
+body.hide-scenes .toast { bottom: calc(var(--edge) + 20px); }
+
+/* cena escolhida: confirmação no próprio botão */
+.scene.ran { border-color: rgba(191, 229, 154, 0.6); }
+.scene.ran .scene-ic { animation: pop 0.5s cubic-bezier(.2, .9, .3, 1.4); }
+
+@media (prefers-reduced-motion: reduce) {
+  .quick, .dev-tile.enter, .grid-sep.enter, .room-titles.swap { animation: none; }
+}
+
+/* retrato (800×1280): o acesso rápido numa só linha, para o clima caber por baixo */
+@media (orientation: portrait) {
+  .quick-grid { grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .quick { padding: 10px 4px 8px; }
+  .quick-ic { width: 50px; height: 50px; }
+  .quick-glyph { width: 23px; height: 23px; }
+  .quick-name { font-size: 0.8rem; }
+}
+
+/* =====================================================================
+   ECRÃS BAIXOS / ESTREITOS (tablet com barras do Chrome e zoom de ecrã,
+   ex.: Galaxy Tab S7 a 1204×585; em ecrã inteiro ~1204×753)
+   ===================================================================== */
+.topbar-right { flex-shrink: 0; }
+.eco-pill { min-width: 0; overflow: hidden; }
+.eco-pill > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 1240px) {
+  .brand-name { display: none; }
+  .brand { min-width: 0; padding-right: 0; }
+  .topbar { gap: 8px; }
+  .floor-btn { padding: 0 12px; }
+  .eco-pill { font-size: 0.78rem; padding: 0 10px 0 5px; }
+  .wx-pill { padding: 0 10px 0 5px; font-size: 0.8rem; }
+}
+
+@media (orientation: landscape) and (max-height: 760px) {
+  :root { --top-h: 50px; --bottom-h: 112px; }
+  .greeting p { display: none; }
+  .greeting h1 { font-size: 1.45rem; }
+  .quick-card, .comfort-card { padding: 12px; gap: 8px; }
+  .quick-card .card-head .round-ic, .comfort-card .card-head .round-ic { width: 34px; height: 34px; }
+  .quick-card .card-head h3, .comfort-card .card-head h3 { font-size: 0.95rem; }
+  .quick-grid { gap: 8px; }
+  .quick { padding: 8px 4px 7px; gap: 2px; }
+  .quick-ic { width: 46px; height: 46px; }
+  .quick-glyph { width: 21px; height: 21px; }
+  .quick-name { font-size: 0.8rem; margin-top: 2px; }
+  .ring { width: 92px; height: 92px; }
+  .ring-val span { font-size: 1.45rem; }
+  .bottom-row { padding: 10px 12px 12px; gap: 8px; }
+}
+
+@media (orientation: landscape) and (max-height: 640px) {
+  .greeting { display: none; }
+  /* a coluna esquerda pode deslizar se ainda assim não couber */
+  .left-col { overflow-y: auto; touch-action: pan-y; scrollbar-width: none; pointer-events: auto; }
+  .left-col::-webkit-scrollbar { display: none; }
+  .comfort-card .card-head { display: none; }
+  .ring { width: 80px; height: 80px; }
+  .ring-val span { font-size: 1.3rem; }
+  .quick-ic { width: 40px; height: 40px; }
+  .quick-meta { font-size: 0.66rem; }
+  .scene-sub { display: none; }
+}
+
+/* =====================================================================
+   Cartões de dispositivo: um controlo por tipo + marca de acesso rápido
+   ===================================================================== */
+.dev-tile { position: relative; cursor: pointer; }
+.dev-badge.warn { background: rgba(241, 200, 122, 0.18); color: var(--amber); }
+button.ctl-toggle { padding: 0; border: 0; cursor: pointer; flex-shrink: 0; }
+.dev-ctl { display: flex; gap: 6px; margin-top: 2px; }
+.ctl-pill {
+  position: relative;
+  flex: 1;
+  height: 38px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--line);
+  overflow: hidden;
+  transition: background 0.2s, transform 0.12s;
+}
+.ctl-pill svg:not(.ctl-ring) { width: 15px; height: 15px; }
+.ctl-pill:active, .ctl-pill.holding { transform: scale(0.97); background: rgba(255, 255, 255, 0.18); }
+.dev-tile.active .ctl-pill { background: rgba(255, 255, 255, 0.16); }
+.ctl-ring { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.ctl-ring circle { fill: none; stroke: transparent; }
+/* manter premido: a barra enche de baixo da pílula enquanto se segura */
+.ctl-pill.hold::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  width: 0;
+  background: var(--lime);
+  border-radius: 3px;
+}
+.ctl-pill.hold.holding::after { width: 100%; transition: width 0.65s linear; }
+.ctl-seg { flex: 1; display: flex; gap: 4px; padding: 3px; border-radius: 12px; background: rgba(0, 0, 0, 0.18); }
+.ctl-seg button { flex: 1; height: 32px; border-radius: 9px; font-size: 0.76rem; color: var(--muted); }
+.ctl-seg button.on { background: rgba(255, 255, 255, 0.9); color: #2b2825; font-weight: 500; }
+.quick-pin {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: none;
+  place-items: center;
+  background: var(--lime);
+  color: #23261f;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.25);
+}
+.quick-pin svg { width: 11px; height: 11px; stroke-width: 2.2; }
+.dev-tile.pinned .quick-pin { display: grid; }
+.dev-tile .dev-ic { margin-left: 0; }
+
+/* etiquetas: linha + ponto até ao objeto (substitui o pequeno traço fixo) */
+.tag::after { display: none; }
+.label-links { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.label-links line { stroke: rgba(255, 255, 255, 0.6); stroke-width: 1.2; }
+.label-links circle { fill: #fff; stroke: rgba(0, 0, 0, 0.35); stroke-width: 1; }
+/* sem marca de acesso rápido nos cartões dos dispositivos */
+.quick-pin, .dev-tile.pinned .quick-pin { display: none !important; }
+
+/* definições com muitas opções (simulação do tempo): opções numa linha própria, a quebrar */
+.set-row.set-wide { flex-direction: column; align-items: stretch; gap: 8px; }
+.set-row.set-wide .seg { flex-wrap: wrap; justify-content: flex-start; border-radius: 14px; }
+.set-row.set-wide .seg button { flex: 1 0 auto; }
+
+/* energia sem dados (sem ?sim=1 nem inversor/contador) */
+.ev-empty { display: none; margin: 8px 0 0; padding: 18px 20px; color: var(--muted, rgba(0,0,0,.6)); }
+.energy-view.no-data .ev-empty { display: block; }
+.energy-view.no-data .ev-grid { display: none; }
+
+/* Ficha do aparelho */
+.dev-sheet {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: min(340px, calc(100vw - 2 * var(--edge)));
+  max-height: min(560px, calc(100vh - 4 * var(--edge)));
+  overflow-y: auto;
+  scrollbar-width: none;
+  touch-action: pan-y;
+  z-index: 45;
+  padding: 12px 14px;
+  border-radius: 22px;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.3);
+  will-change: transform;
+}
+.dev-sheet > * { animation: sheet-in 0.26s cubic-bezier(.2, .8, .2, 1); }
+@keyframes sheet-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.dev-sheet[hidden] { display: none; }
+body.low-power .dev-sheet { background: rgba(52, 48, 44, 0.97); }
+.ds-head { display: flex; align-items: center; gap: 10px; }
+#ds-body:not(:empty) { margin-top: 10px; }
+.ds-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+.ds-chip { font-size: 0.74rem; color: var(--muted); background: var(--glass-2); border: 1px solid var(--line); border-radius: 999px; padding: 5px 10px; }
+.ds-chip b { color: inherit; color: #f7f5f2; font-weight: 600; margin-left: 2px; }
+.ds-title { flex: 1; min-width: 0; }
+.ds-title b { display: block; font-size: 1rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ds-title small { color: var(--muted); font-size: 0.72rem; }
+.ds-close { width: 32px; height: 32px; font-size: 0.8rem; flex-shrink: 0; }
+.ds-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+.ds-read { background: var(--glass-2); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; }
+.ds-read small { display: block; color: var(--muted); font-size: 0.68rem; margin-bottom: 4px; }
+.ds-read b { font-size: 1.05rem; font-weight: 600; }
+.ds-read b i { font-style: normal; font-size: 0.72rem; color: var(--muted); margin-left: 3px; font-weight: 500; }
+.ds-ctl { padding: 10px 0; border-top: 1px solid rgba(255, 255, 255, 0.06); }
+.ds-ctl-head { display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--muted); margin-bottom: 8px; }
+.ds-ctl-head b { color: var(--text, #f7f5f2); font-weight: 600; }
+.ds-ctl input[type=range] { width: 100%; height: 36px; accent-color: var(--lime-2); touch-action: pan-x; }
+.ds-ctl input.ct { accent-color: #f2c48d; }
+.ds-seg { display: flex; gap: 6px; }
+.ds-seg button, .ds-modes button {
+  flex: 1; min-height: 40px; border-radius: 12px; background: var(--glass-2); border: 1px solid var(--line);
+  color: inherit; font: inherit; font-size: 0.82rem; cursor: pointer;
+}
+.ds-seg button:active, .ds-modes button:active { background: var(--glass-3); }
+.ds-modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.ds-modes button { font-size: 0.7rem; padding: 6px 4px; line-height: 1.2; }
+.ds-modes button.on { background: var(--lime); color: #23261f; border-color: transparent; }
+.dev-sheet.busy .ds-ctl { opacity: 0.6; pointer-events: none; }
+.ds-note { font-size: 0.72rem; color: var(--amber); margin: 4px 0 8px; }
+.ds-disabled { opacity: 0.45; pointer-events: none; }
+.toast { z-index: 95; }   /* avisos por cima da ficha do aparelho */
