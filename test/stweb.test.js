@@ -38,3 +38,22 @@ test('aspirador: botões e modos válidos', () => {
 test('temperatura da cor dentro de 2200–6500 K', () => {
   assert.deepEqual(stCheckCommand(stDetails(light), 'colorTemperature', 'setColorTemperature', 1000), [2200]);
 });
+
+// Máquinas da roupa: arrancar só com o controlo remoto ativado na própria máquina
+const { stToDevice, stCommandFor } = require('../lib/stweb');
+const washer = (remote, extra = {}) => ({ caps: { 'washerOperatingState.machineState': 'stop', 'washerOperatingState.washerJobState': 'none', 'remoteControlStatus.remoteControlEnabled': remote, 'samsungce.washerOperatingState.remainingTime': 163, ...extra } });
+
+test('máquina parada: remoto desligado ou ligado, com ciclo preparado', () => {
+  const off = stToDevice({ type: 'laundry', phase: 'idle' }, washer('false'));
+  assert.equal(off.phase, 'idle');
+  assert.equal(off.remote, false);
+  const on = stToDevice({ type: 'laundry', phase: 'idle' }, washer('true'));
+  assert.equal(on.remote, true);
+  assert.equal(on.prepMin, 163);
+});
+
+test('máquina: arrancar/retomar é setMachineState run; pausar é pause', () => {
+  const d = washer('true');
+  assert.deepEqual(stCommandFor({ type: 'laundry' }, d, true)[0], { component: 'main', capability: 'washerOperatingState', command: 'setMachineState', arguments: ['run'] });
+  assert.equal(stCommandFor({ type: 'laundry' }, d, false)[0].arguments[0], 'pause');
+});

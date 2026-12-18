@@ -182,8 +182,9 @@ function refreshLinks() {
     if (d.link !== 'smartthings') delete d.st;                 // a ficha só vale enquanto vem da SmartThings
     d.virtual = !!d.stVirtual && d.link === 'smartthings';   // dispositivo virtual na SmartThings (versão antiga)
     const stCtl = d.link === 'smartthings' && !!stCommandFor(d, stweb.devices.get(stOf.get(k)), true);
-    // a máquina da roupa só aceita pausar/retomar a meio de um ciclo (arrancar é na própria máquina/app)
-    const laundryCtl = d.type === 'laundry' && stCtl && ['washing', 'drying', 'running', 'paused'].includes(d.phase);
+    // a máquina da roupa: pausar/retomar a meio de um ciclo; arrancar só com o controlo remoto ativado
+    // na própria máquina (ciclo preparado lá — é a regra da Samsung)
+    const laundryCtl = d.type === 'laundry' && stCtl && (['washing', 'drying', 'running', 'paused'].includes(d.phase) || (!!d.remote && ['idle', 'done'].includes(d.phase)));
     d.readOnly = !(d.link === 'ha' || (stCtl && (d.type !== 'laundry' ? !READONLY_TYPES.includes(d.type) : laundryCtl)));
   });
 }
@@ -328,7 +329,7 @@ async function dispatchHardwareCommand(id, dev) {
   // SmartThings web: o mesmo comando que a página my.smartthings.com envia
   const stId = [...stLinks()].find(([, k]) => k === id)?.[0];
   if (stId) {
-    const cmds = stCommandFor(dev, stweb.devices.get(stId), dev.type === 'laundry' ? dev.phase === 'paused' : dev.state);
+    const cmds = stCommandFor(dev, stweb.devices.get(stId), dev.type === 'laundry' ? !['washing', 'drying', 'running'].includes(dev.phase) : dev.state);   // roupa: arrancar/retomar vs pausar
     if (!cmds) throw new Error('este aparelho não tem comando disponível pela SmartThings');
     await stweb.command(stId, cmds);
     logEvent('st', `${id} → ${cmds[0].capability}.${cmds[0].command}`);

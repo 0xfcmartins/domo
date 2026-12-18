@@ -63,7 +63,7 @@ function stateText(d) {
 const ACTION = {
   blind: d => (d.state ? 'Fechar' : 'Abrir'), curtain: d => (d.state ? 'Fechar' : 'Abrir'),
   lock: d => (d.state ? 'Destrancar' : 'Trancar'), charger: d => (d.state ? 'Pausar' : 'Retomar'),
-  vacuum: d => (d.state ? 'Para a base' : 'Aspirar'), laundry: d => (d.phase === 'paused' ? 'Retomar' : 'Pausar')
+  vacuum: d => (d.state ? 'Para a base' : 'Aspirar'), laundry: d => (d.phase === 'paused' ? 'Retomar' : ['idle', 'done'].includes(d.phase) ? 'Iniciar' : 'Pausar')
 };
 const canControl = d => !d.planned && !d.offline && (!READONLY.has(d.type) || d.type === 'laundry') && d.readOnly === false;
 async function command(key) {

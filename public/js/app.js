@@ -364,7 +364,10 @@ function laundryText(d) {
   const p = d.phase || (d.state ? 'running' : 'idle');
   const at = d.phaseSince ? hhmm(d.phaseSince) : '';
   if (p === 'done') return `${LAUNDRY_TXT.done}${at ? ` · ${at}` : ''}`;
-  if (p === 'idle') return LAUNDRY_TXT.idle;
+  if (p === 'idle') {
+    if (d.remote === false) return 'Parada · prepara na máquina para arrancar daqui';
+    return d.prepMin ? `Pronta a arrancar · ${Math.floor(d.prepMin / 60)} h ${String(d.prepMin % 60).padStart(2, '0')} min` : 'Pronta a arrancar';
+  }
   const left = d.endsAt ? Math.round((new Date(d.endsAt) - Date.now()) / 60000) : null;
   if (left != null && left > 0 && (p === 'washing' || p === 'drying' || p === 'running')) return `${LAUNDRY_TXT[p] || LAUNDRY_TXT.running} · falta${left === 1 ? '' : 'm'} ${left} min`;
   return `${LAUNDRY_TXT[p] || LAUNDRY_TXT.running}${at ? ` · desde ${at}` : ''}`;
@@ -924,7 +927,7 @@ const CTL_LABEL = {
   lock: d => (d.state ? 'Destrancar' : 'Trancar'),
   charger: d => (d.state ? 'Pausar' : 'Retomar'),
   vacuum: d => (d.state ? 'Para a base' : 'Aspirar'),
-  laundry: d => (d.phase === 'paused' ? 'Retomar' : 'Pausar')
+  laundry: d => (d.phase === 'paused' ? 'Retomar' : ['idle', 'done'].includes(d.phase) ? 'Iniciar' : 'Pausar')
 };
 function setDevice(key, want) {
   const d = state.devices[key];
