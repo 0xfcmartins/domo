@@ -108,11 +108,12 @@ grava lá `settings.json`. Sem permissão de escrita, as definições do tablet 
   etiquetas flutuantes presas ao 3D, meteorologia IPMA (via servidor, cache 30 min).
 - **Modo ambiente** (proteção de ecrã) após 3 min sem toques: relógio + widgets; à noite fica parado e escuro.
 - **Sem dados inventados:** cada dispositivo mostra de onde vem o estado — **HA** (estado e comandos),
-  **SmartThings** (sessão web, estado e comandos), **rotinas** (ganchos, só leitura) — ou **Sem ligação**.
+  **SmartThings** (sessão web, estado e comandos) — ou **Sem ligação**. Só o que está no HA ou na SmartThings
+  aparece no tablet (e no modelo 3D); os ganchos antigos já não fazem aparecer aparelhos.
   Aceitam comandos os ligados ao HA ou à SmartThings. Clima e energia mostram "—" / "sem dados" até haver sensores.
 - **Dispositivos:** os que estão na SmartThings e os **planeados** (máquinas, TVs, Xiaomi, luzes, AC, estores,
   bateria, tomadas) — estes só aparecem no `/admin`; um planeado que ganha ligação (HA, SmartThings pelo
-  nome ou gancho) passa sozinho para o tablet.
+  nome) passa sozinho para o tablet.
 - **Acesso rápido:** os dispositivos com `"quick": true` em `config/devices.json`. Os que têm
   `"hold": true` (porta e portão) pedem um toque longo, com anel de progresso.
 
@@ -181,7 +182,7 @@ public/vendor/         three.js r172 + fonte Outfit (offline)
 | `POST /api/admin/map` | `{ key, entity\|null, powerEntity?, tempEntity? }` liga um dispositivo a uma entidade |
 | `POST /api/admin/import` · `remove` | `{ entity, key, name, room, floor, type }` / `{ key }` |
 | `POST /api/admin/device` | ajustes `{ key, name?, room?, planned?, quick?, hold?, offline? }` |
-| `GET\|POST /api/hook/<token>/<key>/<valor>` | gancho local para rotinas SmartThings (ex.: `maquina_roupa/done`, `porta_entrada/locked`) |
+| `GET\|POST /api/hook/<token>/<key>/<valor>` | gancho local legado: guarda o estado mas não liga o aparelho ao tablet (ex.: `maquina_roupa/done`, `porta_entrada/locked`) |
 | `GET /api/admin/hooks` · `POST /api/admin/hook-token` | URLs prontos a copiar / gerar token novo |
 
 A qualidade gráfica e a oclusão ambiente do PC ficam só no browser do PC; as do tablet

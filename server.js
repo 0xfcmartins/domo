@@ -177,7 +177,7 @@ function refreshLinks() {
   const links = stLinks();
   const stOf = new Map([...links].map(([id, k]) => [k, id]));
   Object.entries(store.devices).forEach(([k, d]) => {
-    d.link = local.map[k]?.entity ? 'ha' : stOf.has(k) ? 'smartthings' : local.hooks?.[k] ? 'gancho' : null;
+    d.link = local.map[k]?.entity ? 'ha' : stOf.has(k) ? 'smartthings' : null;   // só o que está no HA ou na SmartThings aparece
     d.planned = !!(d.plannedCfg ?? d.planned) && !d.link;
     if (d.link !== 'smartthings') delete d.st;                 // a ficha só vale enquanto vem da SmartThings
     d.virtual = !!d.stVirtual && d.link === 'smartthings';   // dispositivo virtual na SmartThings (versão antiga)

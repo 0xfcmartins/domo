@@ -66,14 +66,13 @@ test('JSON estragado ou enorme não deita o servidor abaixo', async () => {
   assert.ok((await fetch(`${B}/api/health`)).ok);
 });
 
-test('ganchos: token errado dá 403; certo grava o estado e liga o aparelho', async () => {
+test('ganchos: token errado dá 403; certo grava o estado mas não faz aparecer o aparelho', async () => {
   assert.equal((await fetch(`${B}/api/hook/errado/maquina_roupa/washing`)).status, 403);
   const { hookToken } = JSON.parse(fs.readFileSync(path.join(cfg, 'local.json'), 'utf8'));
   assert.equal((await fetch(`${B}/api/hook/${hookToken}/maquina_roupa/washing`)).status, 200);
   const d = (await (await fetch(`${B}/api/state`)).json()).devices.maquina_roupa;
-  assert.equal(d.link, 'gancho');
-  assert.equal(d.planned, false);
-  assert.equal(d.phase, 'washing');
+  assert.equal(d.link, null);      // só o que está no HA ou na SmartThings aparece
+  assert.equal(d.planned, true);
 });
 
 test('o token dos ganchos nunca sai no estado nem na configuração', async () => {

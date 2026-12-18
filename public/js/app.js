@@ -345,8 +345,11 @@ async function syncBackend() {
 const READONLY = new Set(['camera', 'hub', 'solar', 'laundry']);
 
 // O que chega do servidor: os planeados ficam só no /admin; teste "só SmartThings" deixa só esses
+const APPLIANCE_TYPES = new Set(['ac', 'tv', 'vacuum', 'laundry', 'charger', 'heater', 'hub', 'solar']);
+var hiddenAppliances = new Set();                 // aparelhos sem ligação: também saem do modelo 3D
 function onlyFromSmartThings(st) {
   if (!st?.devices) return;
+  hiddenAppliances = new Set(Object.entries(st.devices).filter(([, d]) => d.planned && APPLIANCE_TYPES.has(d.type)).map(([k]) => k));
   st.devices = Object.fromEntries(Object.entries(st.devices).filter(([, d]) => !d.planned && (!settings?.stOnly || d.link === 'smartthings')));
 }
 
@@ -1203,7 +1206,10 @@ let gridSig = '';
 const tileEls = new Map();
 function updateAll() {
   if (DEMO) demoApply();
-  if (typeof renderSheet === 'function') renderSheet();                          // o servidor não desfaz o modo de teste
+  if (typeof renderSheet === 'function') renderSheet();
+  Object.entries(sceneObjects).forEach(([k, o]) => {     // o que não está na SmartThings nem no HA não se desenha
+    if (o.mesh && !k.startsWith('pet_')) { const v = !hiddenAppliances.has(k); if (o.mesh.visible !== v) { o.mesh.visible = v; invalidateShadows(); } }
+  });                          // o servidor não desfaz o modo de teste
   const c = state.climate;
   document.getElementById('target-temp').textContent = c.targetTemp.toFixed(1);
 
@@ -1474,7 +1480,7 @@ window.addEventListener('pointerup', (e) => {
   // só os dispositivos do piso escolhido: a base esbatida por baixo vê-se através do chão (o raio
   // não testa lajes nem paredes) e um toque no piso de cima ligaria uma luz do de baixo
   const onView = m => activeFloor === 'all' || [0, Number(activeFloor)].includes(floorOf(m));
-  const visible = interactiveMeshes.filter(m => m.parent && m.parent.visible && onView(m));
+  const visible = interactiveMeshes.filter(m => m.visible && m.parent && m.parent.visible && onView(m));
   const hits = raycaster.intersectObjects(visible);
   if (!(hits.length > 0 && hits[0].object.userData.key)) closeSheet();   // toque no vazio fecha a ficha
   if (hits.length > 0 && hits[0].object.userData.key) {
