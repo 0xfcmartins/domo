@@ -12,6 +12,7 @@ try {
 } catch { /* sem .env */ }
 const { HomeAssistant, entityToDevice, deviceToService, suggestType, laundryFromPower } = require('./lib/ha');
 const { writeJsonAtomic, readJsonSafe } = require('./lib/atomic');
+const { backupConfig } = require('./lib/backup');
 const { Auth, parseCookies } = require('./lib/auth');
 const { SmartThingsWeb, stToDevice, stCommandFor, stDetails, stCheckCommand } = require('./lib/stweb');
 
@@ -849,6 +850,9 @@ async function handleAdmin(req, res, url) {
 server.keepAliveTimeout = 65000;
 server.headersTimeout = 66000;
 
+// cópia diária da configuração: ao arrancar e de 6 em 6 horas (só cria se ainda não houver a do dia)
+backupConfig(CONFIG_DIR, { log: m => logEvent('backup', m) });
+setInterval(() => backupConfig(CONFIG_DIR, { log: m => logEvent('backup', m) }), 6 * 3600e3).unref();
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Domus 3D Dashboard ativo em http://0.0.0.0:${PORT}`);
   console.log(`[auth] PIN de emparelhamento: ${auth.pin}${auth.pinFromEnv ? ' (ADMIN_PIN do .env)' : ' (gerado; guardado em config/auth.json)'} — usa-o em cada tablet/telemóvel novo`);

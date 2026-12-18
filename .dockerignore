@@ -7,3 +7,4 @@ config/local.json
 config/auth.json
 config/*.bak
 config/*.corrupt-*
+config/backups/

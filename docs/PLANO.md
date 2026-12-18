@@ -67,3 +67,11 @@ Do relatório de UX: o estado vazio parece "em construção"; texto pequeno; cen
 ## Fora de âmbito (decidido)
 
 Multi-casa, licenças, instalador, preços, assistente de voz, acesso de fora de casa (se vier, será por VPN, não por portas abertas).
+
+## Estado (18/12/2026)
+
+- **Fase 1 (segurança):** feita, menos 1.10 (HTTPS), que depende do nome da casa na rede.
+- **Fase 2 (visual):** feita (estado vazio, cenas, nomes em português, legibilidade, avisos de comando).
+- **Fase 3 (telemóvel):** feita (layout vertical, painel arrastável, 3D leve, Flip dobrado). Falta testar nos aparelhos reais.
+- **Fase 4:** README corrigido, tabela de operação e cópia diária da config feitas. **Por fazer:** partir o `app.js` em módulos
+  (3700 linhas; é refatoração grande e sem testes de interface, por isso fica para uma sessão própria).

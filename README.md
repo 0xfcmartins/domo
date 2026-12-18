@@ -117,11 +117,11 @@ grava lá `settings.json`. Sem permissão de escrita, as definições do tablet 
 - **Acesso rápido:** os dispositivos com `"quick": true` em `config/devices.json`. Os que têm
   `"hold": true` (porta e portão) pedem um toque longo, com anel de progresso.
 
-### Limitação conhecida
+### Comandos
 
-O servidor ainda não envia comandos aos dispositivos SmartThings (`dispatchHardwareCommand` em
-`server.js` não tem driver para eles): muda o estado na interface e responde 200. Por isso os avisos
-do acesso rápido dizem "pedido enviado" e não confirmam que a porta trancou ou o portão abriu.
+Os aparelhos do HA recebem o comando pelo `lib/ha.js`; os da SmartThings, pela sessão web (`lib/stweb.js`).
+Um comando só devolve 200 depois de o aparelho confirmar; se falhar, o tablet desfaz o estado e mostra o motivo.
+O que não tem ligação a nenhum dos dois não aparece no tablet (fica "planeado" no `/admin`).
 
 ## Desempenho
 
@@ -190,8 +190,9 @@ A qualidade gráfica e a oclusão ambiente do PC ficam só no browser do PC; as 
 
 ## Próximos passos
 
-- Ligar as entidades reais no `/admin` quando o HA estiver a correr (a ponte está testada contra um HA simulado).
-- Cenas do SmartThings via `scene.*` do HA; energia real (Fox-ESS / contador) e deteção de animais (Frigate).
+- Ligar no `/admin` as entidades do HA à medida que as integrações forem instaladas (Roborock, TVs, Zigbee, Fox-ESS).
+- Energia real (Fox-ESS / contador) e deteção de animais (Frigate); passar a porta e o portão da SmartThings para o HA.
+- HTTPS na rede da casa (proxy local) para instalar o Domo como app e manter o ecrã ligado sem quiosque.
 
 ## Produção
 
@@ -206,3 +207,21 @@ A qualidade gráfica e a oclusão ambiente do PC ficam só no browser do PC; as 
   (`manifest.webmanifest`, ícones em `public/icons/`) e ecrã sempre ligado (Wake Lock) só funcionam com
   HTTPS; por `http://<IP>:3000` quem trata disso é o browser de quiosque (ex.: Fully Kiosk Browser).
 - **Testes:** `npm test` arranca o servidor com configuração temporária, sem HA nem SmartThings.
+- **Emparelhamento:** cada tablet e telemóvel entra uma vez com o PIN da casa e recebe uma chave própria
+  (cookie `domo`, só o hash fica em `config/auth.json`). Sem chave, a API devolve 401. O PIN gerado aparece
+  no registo do servidor e em `config/auth.json`; fixa-o com `ADMIN_PIN` no `.env`. Telemóveis emparelhados não
+  abrem a porta nem o portão, a não ser que o `/admin` → **Ecrãs emparelhados** o permita.
+
+## Operação
+
+| Tarefa | Como |
+|---|---|
+| Emparelhar um ecrã | abre `http://<IP>:3000`, escreve o PIN (o telemóvel usa a mesma página) |
+| Revogar um ecrã perdido | `/admin` → Ecrãs emparelhados → **Revogar** |
+| Trocar o PIN | apaga `pin` em `config/auth.json` (ou muda `ADMIN_PIN`) e reinicia; os ecrãs já emparelhados mantêm-se |
+| Renovar a sessão SmartThings | `node scripts/st-login.js`, depois `/admin` → SmartThings → **Voltar a ligar** |
+| Cópias de segurança | diárias, em `config/backups/AAAA-MM-DD/` (7 dias; sem `st-profile`); para repor, copia os ficheiros de volta com o servidor parado |
+| Ficheiro de config corrompido | o servidor recupera o `.bak` sozinho e guarda o estragado como `.corrupt-<hora>` |
+| Posicionar aparelhos no 3D | `?posicionar=1` no tablet |
+| Telemóvel | a mesma página; o layout vertical ativa-se sozinho (iPhone, Android, Flip 5 aberto ou dobrado) |
+

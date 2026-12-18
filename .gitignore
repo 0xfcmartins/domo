@@ -32,3 +32,4 @@ config/st-profile/
 config/auth.json
 config/*.bak
 config/*.corrupt-*
+config/backups/
