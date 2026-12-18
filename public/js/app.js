@@ -397,14 +397,18 @@ function setDeviceState(dev, on) {
 }
 // Muda já no ecrã e confirma com o servidor. Resolve true (aceite), false (sem controlo, recusado ou
 // sem resposta: o ecrã volta atrás) ou 'local' (sem servidor, só demonstração)
+const sending = new Set();                        // aparelhos com um pedido em curso (a TV demora até 40 s a acordar)
 function toggleDevice(key) {
   const dev = state.devices[key];
   if (!canControl(dev)) return Promise.resolve(false);
+  if (sending.has(key)) { toast(`${dev.name}: já enviado, a aguardar o aparelho…`, 'i-wifi'); return Promise.resolve(null); }
   const want = !dev.state;
   if (!backendOnline && !DEMO) return Promise.resolve(false);   // sem servidor não se finge o comando
   setDeviceState(dev, want);
   updateAll();
   if (!backendOnline) return Promise.resolve('local');
+  sending.add(key);
+  const slow = setTimeout(() => { if (sending.has(key)) toast(`${dev.name}: a enviar… pode demorar`, 'i-wifi'); }, 3000);
   return fetch(`/api/device/${key}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -413,6 +417,7 @@ function toggleDevice(key) {
     const cur = state.devices[key];             // o SSE pode ter trocado o objeto entretanto
     if (!ok && cur && cur.state === want) { setDeviceState(cur, !want); updateAll(); }
     if (!ok) toast(`${dev.name}: ${detail || error || 'o comando falhou'}`, 'i-wifi', true);
+    clearTimeout(slow); sending.delete(key);
     return ok;
   });
 }
@@ -476,8 +481,12 @@ const SCENE_DEVICES = {
   cinema_suite: ['estore_suite', 'luz_suite', 'led_painel_tv', 'ac_suite'],
   sala: ['sanca_sala', 'candeeiro_ilha', 'estore_sala']
 };
+var sceneBusy = false;
 window.runScene = async (sceneName) => {
   const name = SCENE_NAMES[sceneName] ?? sceneName;
+  if (sceneBusy) return;
+  sceneBusy = true;
+  setTimeout(() => { sceneBusy = false; }, 2500);                // evita tocar duas vezes sem querer
   sceneFocus(sceneName);
   // a cena corre na SmartThings (a mesma da app); se lá não existir, o tablet liga o que controla
   let st = null;
@@ -1297,7 +1306,7 @@ function updateAll() {
   devs.forEach(([, d]) => { if (!d.planned && !d.offline) loadW += d.powerW || 0; });
   if (energySim) loadW = Math.round(energySim.snap.loadW);
   const onFloor = ([, d]) => activeFloor === 'all' || d.floor === activeFloor;
-  const real = devs.filter(([, d]) => !d.planned).filter(onFloor);
+  const real = devs.filter(([, d]) => !d.planned).filter(onFloor).sort((a, b) => (a[1].offline ? 1 : 0) - (b[1].offline ? 1 : 0));   // offline vai para o fim
   const planned = [];                                // planeados: só no /admin
   const shown = real.length;
   const onCount = real.filter(([, d]) => d.state && !d.offline && !READONLY.has(d.type)).length;
@@ -1315,6 +1324,12 @@ function updateAll() {
       tileEls.set(key, t);
     };
     real.forEach(add);
+    if (!real.length) {                              // piso sem aparelhos ligados: estado calmo em vez de "0"
+      const e = document.createElement('div');
+      e.className = 'dev-empty';
+      e.innerHTML = `<svg><use href="#i-home"/></svg><b>${activeFloor === 'all' ? 'Ainda sem aparelhos ligados' : 'Nada para controlar neste piso'}</b><span>Os aparelhos aparecem aqui quando forem ligados ao Home Assistant ou à SmartThings.</span>`;
+      grid.appendChild(e);
+    }
     if (planned.length) {
       const h = document.createElement('div');
       h.className = 'grid-sep enter';
@@ -1329,6 +1344,7 @@ function updateAll() {
   renderQuick();
   const anyAC = devs.some(([, d]) => d.type === 'ac' && !d.planned);
   document.body.classList.toggle('no-ac', !anyAC);
+  document.body.classList.toggle('no-climate', !anyAC && state.climate.indoorTemp == null);   // sem sensor nem AC o cartão do clima só tem traços
   document.querySelector('.zone-card').classList.toggle('planned', acPlanned);
   const car = state.devices.wallbox_eqe;
   document.getElementById('car-seg').hidden = !(car?.state && !car.offline);

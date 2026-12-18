@@ -79,7 +79,7 @@
       "hideTablet": true
     },
     "cortina_sala": {
-      "name": "Living Room Curtain",
+      "name": "Cortina da sala",
       "room": "Sala / Cozinha",
       "floor": "2",
       "type": "curtain",
@@ -99,14 +99,14 @@
       "type": "hub"
     },
     "cortina_suite": {
-      "name": "Suite Curtain",
+      "name": "Cortina da suíte",
       "room": "Suite",
       "floor": "3",
       "type": "curtain",
       "planned": true
     },
     "led_painel_tv": {
-      "name": "Ambient Light TV",
+      "name": "Luz ambiente da TV",
       "room": "Suite",
       "floor": "3",
       "type": "light",
@@ -137,19 +137,19 @@
       "planned": true
     },
     "tv_sala": {
-      "name": "TV Samsung 85\" Neo QLED",
+      "name": "TV da sala",
       "room": "Sala / Cozinha",
       "floor": "2",
       "type": "tv",
-      "short": "TV Sala",
+      "short": "TV sala",
       "planned": true
     },
     "tv_suite": {
-      "name": "TV Samsung 65\"",
+      "name": "TV da suíte",
       "room": "Suite",
       "floor": "3",
       "type": "tv",
-      "short": "TV Suite",
+      "short": "TV suíte",
       "planned": true
     },
     "tv_quarto": {

@@ -196,7 +196,6 @@ function refreshLinks() {
     d.pin = local.pins?.[k] || null;                           // posição escolhida no 3D (piso + x/y/z locais ao piso)
     d.floor = d.pin?.floor ?? d.floorCfg;
     d.onTablet = d.hideTablet != null ? !d.hideTablet : !HIDE_ON_TABLET.includes(d.type);
-    if (d.link === 'smartthings' && !stweb.connected) d.offline = true;   // sem ligação à SmartThings o estado é velho
     if (d.link !== 'smartthings') delete d.st;                 // a ficha só vale enquanto vem da SmartThings
     d.virtual = !!d.stVirtual && d.link === 'smartthings';   // dispositivo virtual na SmartThings (versão antiga)
     const stCtl = d.link === 'smartthings' && !!stCommandFor(d, stweb.devices.get(stOf.get(k)), true);
@@ -285,6 +284,12 @@ function applySt() {
   });
 }
 stweb.on('update', () => { applySt(); broadcastSoon(); pushStToHa(); });
+// sem ligação à SmartThings o estado dos seus aparelhos é velho: ficam offline até a ligação voltar
+stweb.on('disconnected', () => {
+  stLinks().forEach((key) => { const d = store.devices[key]; if (d && !local.map[key]?.entity) d.offline = true; });
+  broadcastSoon();
+});
+stweb.on('connected', () => { applySt(); broadcastSoon(); });
 
 // O HA fica com tudo: cada aparelho lido da SmartThings web vira uma entidade sensor.smartthings_* no
 // HA (POST /api/states; o HA esquece-as ao reiniciar e o Domo volta a enviá-las quando se liga).

@@ -23,7 +23,7 @@
   --line-2: rgba(255, 255, 255, 0.22);
 
   --ink: #f7f5f2;
-  --muted: rgba(247, 245, 242, 0.62);
+  --muted: rgba(247, 245, 242, 0.74);
   --faint: rgba(247, 245, 242, 0.38);
 
   --lime: #bfe59a;
@@ -1817,3 +1817,19 @@ body.low-power .dev-sheet { background: rgba(52, 48, 44, 0.97); }
 .pair-box button { padding: 14px; border-radius: 14px; border: 0; background: var(--lime); color: #23261f; font: inherit; font-weight: 600; font-size: 1rem; }
 .pair-box button:disabled { opacity: 0.6; }
 .pair-err { color: #f1c87a; min-height: 1.1em; }
+
+
+/* ---- fase 2: legibilidade, estados vazios, cenas ---- */
+.scene-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 1rem; }
+.dev-empty { grid-column: 1 / -1; display: grid; justify-items: center; gap: 6px; text-align: center; padding: 22px 14px; color: var(--muted); border: 1px dashed var(--line); border-radius: var(--r-lg); }
+.dev-empty svg { width: 28px; height: 28px; opacity: 0.7; }
+.dev-empty b { color: var(--ink); font-weight: 600; font-size: 0.95rem; }
+.dev-empty span { font-size: 0.82rem; max-width: 30ch; }
+body.no-climate .comfort-card { display: none; }
+html.tablet .dev-meta, html.tablet .quick-meta, html.tablet .ds-chip, html.tablet .ds-title small, html.tablet .ds-hist-row, html.tablet .ds-hist-day, html.tablet .ds-ctl-head, html.tablet .ds-hist-more { font-size: 0.86rem; }
+html.tablet .tag-text span { font-size: 0.82rem; }
+.ds-close { width: 44px; height: 44px; font-size: 1rem; }
+.scene.ran { border-color: rgba(191, 229, 154, 0.55); }
+html.tablet body.no-ac .zone-card { display: none; }          /* sem AC ligado não há comando fantasma de 22,5 °C */
+.scene { padding: 8px 34px 8px 48px; }
+.scene-name { font-size: 0.94rem; }
