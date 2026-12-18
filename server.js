@@ -26,7 +26,7 @@ const BASE_KEYS = new Set(Object.keys(store.devices));
 // Ficheiros locais (fora do git): CONFIG_DIR permite testar com uma cópia sem mexer nos do servidor real
 const CONFIG_DIR = process.env.CONFIG_DIR ? path.resolve(process.env.CONFIG_DIR) : path.join(__dirname, 'config');
 const LOCAL_PATH = path.join(CONFIG_DIR, 'local.json');
-let local = { map: {}, imported: {}, overrides: {}, stmap: {}, hooks: {} };
+let local = { map: {}, imported: {}, overrides: {}, stmap: {}, hooks: {}, pins: {} };   // pins: posição de cada aparelho no 3D
 try { local = { ...local, ...JSON.parse(fs.readFileSync(LOCAL_PATH, 'utf-8')) }; } catch { /* ainda não há */ }
 function saveLocal() { fs.writeFileSync(LOCAL_PATH, JSON.stringify(local, null, 2) + '\n'); }
 const KEY_RE = /^[a-z0-9_]{1,40}$/;
@@ -181,6 +181,9 @@ function refreshLinks() {
   Object.entries(store.devices).forEach(([k, d]) => {
     d.link = local.map[k]?.entity ? 'ha' : stOf.has(k) ? 'smartthings' : null;   // só o que está no HA ou na SmartThings aparece
     d.planned = !!(d.plannedCfg ?? d.planned) && !d.link;
+    if (d.floorCfg === undefined) d.floorCfg = d.floor;
+    d.pin = local.pins?.[k] || null;                           // posição escolhida no 3D (piso + x/y/z locais ao piso)
+    d.floor = d.pin?.floor ?? d.floorCfg;
     d.onTablet = d.hideTablet != null ? !d.hideTablet : !HIDE_ON_TABLET.includes(d.type);
     if (d.link !== 'smartthings') delete d.st;                 // a ficha só vale enquanto vem da SmartThings
     d.virtual = !!d.stVirtual && d.link === 'smartthings';   // dispositivo virtual na SmartThings (versão antiga)
@@ -511,6 +514,25 @@ async function handle(req, res) {
     broadcastState();
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ id, device: dev }));
+  }
+
+  // API: posição de um aparelho no 3D { key, floor, x, y, z } ou { key, clear: true } (como o mapa da SmartThings)
+  if (req.method === 'POST' && url.pathname === '/api/pin') {
+    const send = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+    const b = await readJsonBody(req);
+    if (!store.devices[b?.key]) return send(404, { error: 'aparelho desconhecido' });
+    local.pins = local.pins || {};
+    if (b.clear) delete local.pins[b.key];
+    else {
+      const n = ['x', 'y', 'z'].map(c => Number(b[c]));
+      if (!['1', '2', '3'].includes(String(b.floor)) || n.some(v => !Number.isFinite(v) || Math.abs(v) > 60)) return send(400, { error: 'posição inválida' });
+      local.pins[b.key] = { floor: String(b.floor), x: +n[0].toFixed(2), y: +n[1].toFixed(2), z: +n[2].toFixed(2) };
+    }
+    saveLocal();
+    refreshLinks();
+    broadcastState();
+    logEvent('admin', `${b.clear ? 'pino removido' : 'pino posto'}: ${b.key}`);
+    return send(200, { ok: true });
   }
 
   // API: cenas — corre a cena com o mesmo nome na SmartThings (Em casa, Cinema Suite, Sala)

@@ -289,7 +289,7 @@ function focusDevice(key) {
   const D = goToFloor(devFloor);
   scene.updateMatrixWorld(true);
   const p = new THREE.Vector3();
-  obj.mesh.getWorldPosition(p);
+  (obj.pin || obj.mesh).getWorldPosition(p);
   // posição final: o piso (ou a cobertura) pode estar a animar, a abertura também o desvia e roda
   const fg = floorGroups[Number(dev.floor)];
   if (fg && devFloor !== 'all') { fg.worldToLocal(p); p.y += floorFinalY(Number(dev.floor)); }
@@ -350,6 +350,7 @@ var hiddenAppliances = new Set();                 // aparelhos sem ligação: ta
 function onlyFromSmartThings(st) {
   if (!st?.devices) return;
   hiddenAppliances = new Set(Object.entries(st.devices).filter(([, d]) => d.planned && APPLIANCE_TYPES.has(d.type)).map(([k]) => k));
+  st.allDevices = st.devices;                       // todos (inclui planeados e escondidos): o modo posicionar usa-os
   st.devices = Object.fromEntries(Object.entries(st.devices).filter(([, d]) => !d.planned && d.onTablet !== false && (!settings?.stOnly || d.link === 'smartthings')));
 }
 
@@ -1335,6 +1336,8 @@ function updateAll() {
   document.getElementById('load-w').textContent = measured ? `${loadW} W` : '—';
   document.getElementById('solar-kw').textContent = e.solarKw == null ? '—' : kw(e.solarKw * 1000);
   document.getElementById('conn-status').classList.toggle('offline', !backendOnline);
+  applyPins();
+  pinEditUI();
   updateLabelContent();
   requestRender();
 }
@@ -1366,7 +1369,7 @@ function labelLink(L) {
   }
   return L;
 }
-LABELS.forEach(L => {
+function mkLabelEl(L) {
   const el = document.createElement('button');
   el.className = 'tag';
   el.innerHTML = `<span class="tag-ic"><svg><use href="#${L.icon}"/></svg></span><span class="tag-text"></span>`;
@@ -1374,7 +1377,8 @@ LABELS.forEach(L => {
   labelLayer.appendChild(el);
   L.el = el;
   L.textEl = el.querySelector('.tag-text');
-});
+}
+LABELS.forEach(mkLabelEl);
 function updateLabelContent() {
   LABELS.forEach(L => {
     if (L.pet) { L.textEl.innerHTML = L.text(); return; }
@@ -1390,6 +1394,83 @@ function updateLabelContent() {
     L.el.classList.toggle('on', L.on ? !!L.on(d) : !!d.state && !d.offline);
   });
 }
+// ---------------------------------------------------------------------------
+// Posição dos aparelhos no 3D (como o mapa da SmartThings): cada aparelho pode ter um pino
+// (piso + x/y/z); a câmara, as etiquetas e a ficha usam-no em vez da peça desenhada
+// ---------------------------------------------------------------------------
+const pinObjs = new Map();                          // key -> Mesh invisível presa ao grupo do piso
+function applyPins() {
+  pinObjs.forEach((m, k) => {
+    if (state.devices[k]?.pin || state.allDevices?.[k]?.pin) return;
+    m.removeFromParent(); pinObjs.delete(k);
+    const o = sceneObjects[k];
+    if (o) { if (o.pinOnly) delete sceneObjects[k]; else delete o.pin; }
+  });
+  Object.entries(state.allDevices || state.devices).forEach(([k, d]) => {
+    const p = d.pin; const fg = p && floorGroups[Number(p.floor)];
+    if (!fg) return;
+    let m = pinObjs.get(k);
+    if (!m) { m = new THREE.Mesh(new THREE.SphereGeometry(0.02), new THREE.MeshStandardMaterial({ visible: false })); m.userData.pin = k; pinObjs.set(k, m); }
+    if (m.parent !== fg) fg.add(m);
+    m.position.set(p.x, p.y, p.z);
+    const o = sceneObjects[k];
+    if (!o) sceneObjects[k] = { mesh: m, pinOnly: true };
+    else if (o.pinOnly) o.mesh = m;
+    else o.pin = m;
+  });
+  // etiqueta própria para cada aparelho com pino que ainda não tem uma
+  Object.entries(state.devices).forEach(([k, d]) => {
+    if (!d.pin) return;
+    let L = LABELS.find(x => x.key === k);
+    if (!L) {
+      L = { id: `pin_${k}`, key: k, dyn: true, floors: [], icon: deviceIcon(k, d), dy: 0.45, text: x => `<b>${x.short || x.name}</b><span>${deviceMeta(x)}</span>` };
+      LABELS.push(L); mkLabelEl(L);
+    }
+    if (L.dyn) L.floors = ['all', String(d.pin.floor)];
+  });
+  for (let i = LABELS.length - 1; i >= 0; i--) {     // pino removido: sai a etiqueta própria
+    const L = LABELS[i];
+    if (L.dyn && !state.devices[L.key]?.pin) { L.el.remove(); L.line?.remove(); L.dot?.remove(); LABELS.splice(i, 1); }
+  }
+}
+const EDIT_PINS = new URLSearchParams(location.search).has('posicionar');
+var pinEditKey = null;
+function pinEditUI() {
+  if (!EDIT_PINS) return;
+  let el = document.getElementById('pin-edit');
+  if (!el) {
+    el = document.createElement('aside');
+    el.id = 'pin-edit';
+    el.innerHTML = `<b>Posicionar aparelhos</b><p>1. Escolhe um piso (R/C, Piso 2 ou 3). 2. Escolhe o aparelho. 3. Toca no sítio no 3D.</p>
+      <select id="pin-sel"></select><div class="pin-row"><button id="pin-clear">Repor</button><button id="pin-done">Fechar</button></div><small id="pin-msg"></small>`;
+    document.body.appendChild(el);
+    el.querySelector('#pin-sel').addEventListener('change', e => { pinEditKey = e.target.value || null; });
+    el.querySelector('#pin-done').onclick = () => { location.search = ''; };
+    el.querySelector('#pin-clear').onclick = async () => {
+      if (!pinEditKey) return;
+      await fetch('/api/pin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: pinEditKey, clear: true }) });
+      toast('Pino removido', 'i-check');
+    };
+  }
+  const sel = el.querySelector('#pin-sel');
+  const list = Object.entries(state.allDevices || state.devices).sort((a, b) => String(a[1].room).localeCompare(String(b[1].room)) || a[1].name.localeCompare(b[1].name));
+  sel.innerHTML = `<option value="">— escolhe o aparelho —</option>` + list.map(([k, d]) => `<option value="${k}" ${k === pinEditKey ? 'selected' : ''}>${d.pin ? '📍 ' : ''}${d.name} · ${d.room || ''}</option>`).join('');
+}
+async function placePin(e) {                       // toque no 3D com o modo posicionar ativo
+  const key = pinEditKey;
+  const fl = Number(activeFloor);
+  const fg = floorGroups[fl];
+  if (!key) return toast('Escolhe primeiro o aparelho', 'i-hand', true);
+  if (!fg) return toast('Escolhe um piso (R/C, Piso 2 ou 3)', 'i-hand', true);
+  pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+  pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+  const hit = raycaster.intersectObjects(fg.children, true).find(h => !h.object.userData.pin && h.object.visible !== false);
+  if (!hit) return toast('Toca numa parte do piso', 'i-hand', true);
+  const p = fg.worldToLocal(hit.point.clone());
+  const r = await fetch('/api/pin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, floor: fl, x: p.x, y: p.y, z: p.z }) });
+  toast(r.ok ? `${(state.allDevices || state.devices)[key]?.name}: pino posto` : 'Não foi possível guardar o pino', r.ok ? 'i-check' : 'i-wifi', !r.ok);
+}
 const _lv = new THREE.Vector3();
 const _lv2 = new THREE.Vector3();
 function updateLabelPositions() {
@@ -1401,7 +1482,7 @@ function updateLabelPositions() {
     if (visible) {
       if (L.key) {
         const obj = sceneObjects[L.key];
-        if (!obj) { visible = false; } else { obj.mesh.getWorldPosition(_lv); _lv.y += L.pointDy ?? 0; }   // pointDy: dorso dos animais
+        if (!obj) { visible = false; } else { (obj.pin || obj.mesh).getWorldPosition(_lv); _lv.y += L.pointDy ?? 0; }   // pointDy: dorso dos animais
       } else {
         _lv.copy(L.point());
       }
@@ -1473,6 +1554,7 @@ window.addEventListener('pointerup', (e) => {
   if (e.target !== renderer.domElement) return;   // só toques no 3D (nunca através de painéis/etiquetas)
   if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 6) return;
   if (floorAnim) return;   // a meio da transição há pisos meio apagados ou cortados: não ligar o que não se vê
+  if (EDIT_PINS) { placePin(e); return; }
 
   pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
   pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
@@ -3564,7 +3646,7 @@ function placeSheet() {
   if (!a) {                                         // aparelho sem etiqueta: projeta o próprio objeto
     const o = sceneObjects[sheetKey];
     if (o?.mesh?.parent?.visible) {
-      o.mesh.getWorldPosition(_lv).project(camera);
+      (o.pin || o.mesh).getWorldPosition(_lv).project(camera);
       if (_lv.z < 1 && Math.abs(_lv.x) < 1.05 && Math.abs(_lv.y) < 1.05) a = { x: (_lv.x * 0.5 + 0.5) * window.innerWidth, y: (-_lv.y * 0.5 + 0.5) * window.innerHeight };
     }
   }

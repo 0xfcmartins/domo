@@ -87,3 +87,18 @@ test('cena sem SmartThings responde com erro claro', async () => {
   assert.equal(r.status, 404);
   assert.match((await r.json()).detail, /SmartThings/);
 });
+
+test('pinos: guarda a posição no 3D, rejeita valores maus e repõe', async () => {
+  let r = await post('/api/pin', { key: 'tv_sala', floor: '2', x: -3.2, y: 1.4, z: 0.5 });
+  assert.equal(r.status, 200);
+  let s = await (await fetch(`${B}/api/state`)).json();
+  assert.deepEqual(s.devices.tv_sala.pin, { floor: '2', x: -3.2, y: 1.4, z: 0.5 });
+  assert.equal(s.devices.tv_sala.floor, '2');
+  assert.equal((await post('/api/pin', { key: 'tv_sala', floor: '9', x: 0, y: 0, z: 0 })).status, 400);
+  assert.equal((await post('/api/pin', { key: 'tv_sala', floor: '2', x: 999, y: 0, z: 0 })).status, 400);
+  assert.equal((await post('/api/pin', { key: 'nao_existe', floor: '2', x: 0, y: 0, z: 0 })).status, 404);
+  r = await post('/api/pin', { key: 'tv_sala', clear: true });
+  assert.equal(r.status, 200);
+  s = await (await fetch(`${B}/api/state`)).json();
+  assert.equal(s.devices.tv_sala.pin, null);
+});

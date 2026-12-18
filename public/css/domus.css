@@ -1799,3 +1799,11 @@ body.low-power .dev-sheet { background: rgba(52, 48, 44, 0.97); }
 .ds-hist-empty { font-size: 0.76rem; color: var(--muted); margin: 4px 0 0; }
 .ds-hist-more { margin-top: 6px; background: none; border: 0; color: var(--lime-2); font: inherit; font-size: 0.74rem; padding: 6px 0; cursor: pointer; }
 .toast { z-index: 95; }   /* avisos por cima da ficha do aparelho */
+
+/* modo posicionar aparelhos no 3D (?posicionar) */
+#pin-edit { position: fixed; left: 50%; top: 84px; transform: translateX(-50%); z-index: 70; width: min(92vw, 420px); padding: 12px 14px; border-radius: 18px; background: rgba(34, 30, 26, 0.92); border: 1px solid var(--line); backdrop-filter: blur(14px); display: grid; gap: 8px; }
+#pin-edit b { font-size: 0.95rem; }
+#pin-edit p, #pin-edit small { margin: 0; font-size: 0.74rem; color: var(--muted); }
+#pin-edit select { width: 100%; padding: 10px; border-radius: 12px; background: var(--glass-2); color: #f7f5f2; border: 1px solid var(--line); font: inherit; }
+.pin-row { display: flex; gap: 8px; }
+.pin-row button { flex: 1; padding: 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--glass-2); color: #f7f5f2; font: inherit; }
