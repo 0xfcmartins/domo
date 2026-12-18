@@ -4,3 +4,6 @@ config/settings.json
 .git
 config/st-profile/
 config/local.json
+config/auth.json
+config/*.bak
+config/*.corrupt-*

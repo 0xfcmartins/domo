@@ -1,5 +1,6 @@
 // /admin — painel de controlo da Casa E (PC). Sem 3D: estado ao vivo por SSE, controlo dos
 // dispositivos, ligação ao Home Assistant, energia e animais (simulados até haver dados reais).
+import './auth.js';
 import { simulateDay, nowSnapshot, history as energyHistory, KWP, TARIFF_BUY } from './energy.js';
 
 const $ = sel => document.querySelector(sel);
@@ -145,7 +146,7 @@ function render() {
   if (view === 'overview') renderOverview();
   if (view === 'devices') renderDevices();
   if (view === 'ha') renderHa();
-  if (view === 'settings') renderSettings();
+  if (view === 'settings') { renderSettings(); renderPairing(); }
   if (view === 'pets') renderPets();
 }
 
@@ -531,6 +532,27 @@ $('#set-list').addEventListener('click', e => {
   if (b.dataset.v === undefined) v = !s[k];
   else v = typeof s[k] === 'number' || /^[0-9.]+$/.test(b.dataset.v) ? Number(b.dataset.v) : b.dataset.v;
   run(api('/api/settings', { [k]: v }), 'Aplicado no tablet').catch(() => {});
+});
+
+// ---------------------------------------------------------------- ecrãs emparelhados
+async function renderPairing() {
+  try {
+    const { devices, you } = await api('/api/admin/pairing');
+    const when = t => (t ? new Date(t).toLocaleString('pt-PT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
+    $('#pair-table').innerHTML = '<thead><tr><th>Ecrã</th><th>Tipo</th><th>Emparelhado</th><th>Último acesso</th><th>Abre portas</th><th></th></tr></thead><tbody>' +
+      (devices.map(d => `<tr><td class="name"><b>${esc(d.name)}</b>${d.id === you ? ' <span class="tag ha">este ecrã</span>' : ''}</td><td>${d.role === 'telemovel' ? 'Telemóvel' : 'Tablet'}</td><td class="muted">${when(d.created)}</td><td class="muted">${when(d.lastSeen)}</td>
+        <td><button class="switch ${d.secure ? 'on' : ''}" data-secure="${esc(d.id)}" aria-label="Abre portas"></button></td>
+        <td><button class="btn small" data-revoke="${esc(d.id)}">Revogar</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">Nenhum ecrã emparelhado ainda (o PC do servidor não precisa).</td></tr>') + '</tbody>';
+  } catch (e) { $('#pair-table').innerHTML = `<tr><td class="muted">${esc(e.message)}</td></tr>`; }
+}
+$('#pair-table').addEventListener('click', e => {
+  const sb = e.target.closest('[data-secure]');
+  if (sb) run(api('/api/admin/secure', { id: sb.dataset.secure, secure: !sb.classList.contains('on') }), 'Guardado').then(renderPairing).catch(() => {});
+  const rb = e.target.closest('[data-revoke]');
+  if (rb) {
+    if (rb.dataset.armed !== '1') { rb.dataset.armed = '1'; rb.textContent = 'Confirmar'; return; }
+    run(api('/api/admin/revoke', { id: rb.dataset.revoke }), 'Ecrã revogado').then(renderPairing).catch(() => {});
+  }
 });
 
 // ---------------------------------------------------------------- registo

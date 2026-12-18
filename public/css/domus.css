@@ -1807,3 +1807,13 @@ body.low-power .dev-sheet { background: rgba(52, 48, 44, 0.97); }
 #pin-edit select { width: 100%; padding: 10px; border-radius: 12px; background: var(--glass-2); color: #f7f5f2; border: 1px solid var(--line); font: inherit; }
 .pin-row { display: flex; gap: 8px; }
 .pin-row button { flex: 1; padding: 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--glass-2); color: #f7f5f2; font: inherit; }
+
+/* emparelhar este ecrã (PIN da casa) */
+#pair-overlay { position: fixed; inset: 0; z-index: 300; display: grid; place-items: center; background: rgba(20, 17, 14, 0.9); backdrop-filter: blur(10px); }
+.pair-box { width: min(92vw, 380px); display: grid; gap: 12px; padding: 22px; border-radius: 22px; background: rgba(48, 42, 36, 0.96); border: 1px solid var(--line); color: #f7f5f2; }
+.pair-box h2 { margin: 0; font-size: 1.2rem; }
+.pair-box p { margin: 0; font-size: 0.9rem; color: var(--muted); }
+.pair-box input, .pair-box select { padding: 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--glass-2); color: #f7f5f2; font: inherit; font-size: 16px; }
+.pair-box button { padding: 14px; border-radius: 14px; border: 0; background: var(--lime); color: #23261f; font: inherit; font-weight: 600; font-size: 1rem; }
+.pair-box button:disabled { opacity: 0.6; }
+.pair-err { color: #f1c87a; min-height: 1.1em; }

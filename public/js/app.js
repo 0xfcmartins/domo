@@ -1,3 +1,6 @@
+import './auth.js';
+// Escapa texto vindo do servidor, da SmartThings ou do HA antes de o pôr em innerHTML
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -323,7 +326,7 @@ async function syncBackend() {
 
     const ev = new EventSource('/api/events');
     // o EventSource volta a ligar sozinho; até lá o tablet mostra que está sem servidor e não envia comandos
-    ev.onerror = () => { if (backendOnline) { backendOnline = false; updateAll(); } };
+    ev.onerror = () => { window.domoAuthCheck?.(); if (backendOnline) { backendOnline = false; updateAll(); } };
     ev.onopen = () => { if (!backendOnline) { backendOnline = true; updateAll(); } };
     ev.onmessage = (msg) => {
       backendOnline = true;
@@ -964,7 +967,7 @@ function deviceTile(key, d) {
       ${top}
     </div>
     <div>
-      <div class="dev-name">${d.name}</div>
+      <div class="dev-name">${esc(d.name)}</div>
       <div class="dev-meta"></div>
     </div>
     ${bottom ? `<div class="dev-ctl">${bottom}</div>` : ''}
@@ -1054,7 +1057,7 @@ let toastTimer = 0;
 function toast(msg, icon = 'i-check', error = false) {
   const el = document.getElementById('toast');
   el.classList.toggle('err', error);
-  el.innerHTML = `<span class="toast-ic"><svg><use href="#${icon}"/></svg></span><span>${msg}</span>`;
+  el.innerHTML = `<span class="toast-ic"><svg><use href="#${icon}"/></svg></span><span>${esc(msg)}</span>`;
   el.classList.remove('show');
   void el.offsetWidth;                            // reinicia a animação de entrada
   el.classList.add('show');
@@ -1148,7 +1151,7 @@ function renderQuick() {
           ${d.hold && canControl(d) ? '<svg class="quick-ring" viewBox="0 0 64 64"><circle cx="32" cy="32" r="29" pathLength="100"/></svg>' : ''}
           <svg class="quick-glyph"><use href="#${d.type === 'lock' ? 'i-lock' : deviceIcon(key, d)}"/></svg>
         </span>
-        <span class="quick-name">${d.short || QUICK_NAME[d.type] || d.name}</span>
+        <span class="quick-name">${esc(d.short || QUICK_NAME[d.type] || d.name)}</span>
         <span class="quick-meta"></span>`;
       // 3 toques retiram-no do acesso rápido; no toque simples espera um instante para não
       // disparar a ação quando a intenção é tocar 3 vezes
@@ -1423,7 +1426,7 @@ function applyPins() {
     if (!sceneObjects[k] || !['1', '2', '3'].includes(String(d.pin?.floor ?? d.floor))) return;
     let L = LABELS.find(x => x.key === k);
     if (!L) {
-      L = { id: `pin_${k}`, key: k, dyn: true, floors: [], icon: deviceIcon(k, d), dy: 0.45, text: x => `<b>${x.short || x.name}</b><span>${deviceMeta(x)}</span>` };
+      L = { id: `pin_${k}`, key: k, dyn: true, floors: [], icon: deviceIcon(k, d), dy: 0.45, text: x => `<b>${esc(x.short || x.name)}</b><span>${esc(deviceMeta(x))}</span>` };
       LABELS.push(L); mkLabelEl(L);
     }
     if (L.dyn) L.floors = [String(d.pin?.floor ?? d.floor)];
@@ -1454,7 +1457,7 @@ function pinEditUI() {
   }
   const sel = el.querySelector('#pin-sel');
   const list = Object.entries(state.allDevices || state.devices).sort((a, b) => String(a[1].room).localeCompare(String(b[1].room)) || a[1].name.localeCompare(b[1].name));
-  sel.innerHTML = `<option value="">— escolhe o aparelho —</option>` + list.map(([k, d]) => `<option value="${k}" ${k === pinEditKey ? 'selected' : ''}>${d.pin ? '📍 ' : ''}${d.name} · ${d.room || ''}</option>`).join('');
+  sel.innerHTML = `<option value="">— escolhe o aparelho —</option>` + list.map(([k, d]) => `<option value="${esc(k)}" ${k === pinEditKey ? 'selected' : ''}>${d.pin ? '📍 ' : ''}${esc(d.name)} · ${esc(d.room || '')}</option>`).join('');
 }
 async function placePin(e) {                       // toque no 3D com o modo posicionar ativo
   const key = pinEditKey;
@@ -3606,7 +3609,7 @@ function paintHist() {
     const day = histDay(it.at);
     const head = day !== last ? `<div class="ds-hist-day">${day}</div>` : '';
     last = day;
-    return `${head}<div class="ds-hist-row"><span>${it.text}</span><time>${new Date(it.at).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}</time></div>`;
+    return `${head}<div class="ds-hist-row"><span>${esc(it.text)}</span><time>${new Date(it.at).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}</time></div>`;
   }).join('');
   const more = c.items.length > 5 ? `<button class="ds-hist-more">${sheetHistMore ? 'Ver menos' : 'Ver mais'}</button>` : '';
   el.innerHTML = `<div class="ds-hist-h">Atividade</div>${rows}${more}`;
@@ -3687,14 +3690,14 @@ function renderSheet() {
   document.getElementById('ds-ic').setAttribute('href', `#${deviceIcon(sheetKey, d)}`);
   document.getElementById('ds-name').textContent = d.name;
   document.getElementById('ds-sub').textContent = deviceMetaBase(d);
-  const reads = sheetReadings(d).map(r => `<span class="ds-chip">${r.label} <b>${fmtNum(r.value)}${r.unit ? ` ${r.unit}` : ''}</b></span>`).join('');
+  const reads = sheetReadings(d).map(r => `<span class="ds-chip">${esc(r.label)} <b>${esc(fmtNum(r.value))}${r.unit ? ` ${esc(r.unit)}` : ''}</b></span>`).join('');
   const ctl = d.st.controls.map((c, i) => {
     if (c.kind === 'slider') {
-      return `<div class="ds-ctl"><div class="ds-ctl-head"><span>${c.label}</span><b data-out="${i}">${fmtNum(c.value)} ${c.unit}</b></div>
+      return `<div class="ds-ctl"><div class="ds-ctl-head"><span>${esc(c.label)}</span><b data-out="${i}">${esc(fmtNum(c.value))} ${esc(c.unit)}</b></div>
         <input type="range" class="${c.cap === 'colorTemperature' ? 'ct' : ''}" data-i="${i}" min="${c.min}" max="${c.max}" step="${c.step}" value="${c.value}"></div>`;
     }
-    if (c.kind === 'buttons') return `<div class="ds-ctl"><div class="ds-ctl-head"><span>${c.label}</span></div><div class="ds-seg">${c.options.map(([o, l]) => `<button data-i="${i}" data-cmd="${o}">${l}</button>`).join('')}</div></div>`;
-    return `<div class="ds-ctl"><div class="ds-ctl-head"><span>${c.label}</span><b>${c.valueLabel ?? c.value ?? '—'}</b></div><div class="ds-modes">${c.options.map(([o, l]) => `<button data-i="${i}" data-val="${o}" class="${o === c.value ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+    if (c.kind === 'buttons') return `<div class="ds-ctl"><div class="ds-ctl-head"><span>${esc(c.label)}</span></div><div class="ds-seg">${c.options.map(([o, l]) => `<button data-i="${i}" data-cmd="${esc(o)}">${esc(l)}</button>`).join('')}</div></div>`;
+    return `<div class="ds-ctl"><div class="ds-ctl-head"><span>${esc(c.label)}</span><b>${esc(c.valueLabel ?? c.value ?? '—')}</b></div><div class="ds-modes">${c.options.map(([o, l]) => `<button data-i="${i}" data-val="${esc(o)}" class="${o === c.value ? 'on' : ''}">${esc(l)}</button>`).join('')}</div></div>`;
   }).join('');
   const off = d.offline && d.st.controls.length ? '<p class="ds-note">Offline — os controlos ficam ativos quando voltar a ligar.</p>' : '';
   const body = document.getElementById('ds-body');
