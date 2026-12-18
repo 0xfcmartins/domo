@@ -247,10 +247,15 @@ function stLinks() {
   });
   return links;
 }
+const stSeen = new Set();                         // aparelhos cuja fase já vem da SmartThings (e não de um gancho antigo)
 function applySt() {
   stLinks().forEach((key, id) => {
     const dev = store.devices[key];
     if (!dev || local.map[key]?.entity) return;
+    if (!stSeen.has(key)) {                        // 1.ª leitura: o estado de um gancho antigo não conta como ciclo
+      stSeen.add(key);
+      if (dev.type === 'laundry') { dev.phase = 'idle'; dev.state = false; }
+    }
     const upd = { offline: false, ...stToDevice(dev, stweb.devices.get(id)), st: stDetails(stweb.devices.get(id)) };
     if (local.overrides[key]?.offline === true) upd.offline = true;
     Object.assign(dev, upd);
