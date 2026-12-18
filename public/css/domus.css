@@ -1791,4 +1791,11 @@ body.low-power .dev-sheet { background: rgba(52, 48, 44, 0.97); }
 .dev-sheet.busy .ds-ctl { opacity: 0.6; pointer-events: none; }
 .ds-note { font-size: 0.72rem; color: var(--amber); margin: 4px 0 8px; }
 .ds-disabled { opacity: 0.45; pointer-events: none; }
+.ds-hist { margin-top: 6px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, 0.06); }
+.ds-hist-h { font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+.ds-hist-day { font-size: 0.68rem; color: var(--muted); margin: 8px 0 2px; }
+.ds-hist-row { display: flex; justify-content: space-between; gap: 10px; font-size: 0.8rem; padding: 4px 0; }
+.ds-hist-row time { color: var(--muted); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.ds-hist-empty { font-size: 0.76rem; color: var(--muted); margin: 4px 0 0; }
+.ds-hist-more { margin-top: 6px; background: none; border: 0; color: var(--lime-2); font: inherit; font-size: 0.74rem; padding: 6px 0; cursor: pointer; }
 .toast { z-index: 95; }   /* avisos por cima da ficha do aparelho */

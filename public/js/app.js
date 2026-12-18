@@ -3490,7 +3490,44 @@ function sheetReadings(d) {
   const meta = deviceMetaBase(d).toLowerCase();
   return (d.st?.readings || []).filter(r => !(typeof r.value === 'string' && meta.includes(r.value.toLowerCase())));
 }
-const hasSheet = d => !!d?.st && (sheetReadings(d).length > 0 || d.st.controls?.length > 0);
+const hasSheet = d => !!d?.st;                          // aparelhos da SmartThings: leituras, controlos e histórico
+var sheetHist = {};                                     // key -> { items, at } (histórico de atividade)
+var sheetHistMore = false;
+var sheetHistTimer = null;
+function fetchHist(key, force) {
+  const c = sheetHist[key];
+  if (!force && c && Date.now() - c.at < 15000) return;
+  fetch(`/api/device/${key}/history`).then(r => (r.ok ? r.json() : Promise.reject())).then(j => {
+    sheetHist[key] = { items: j.items || [], at: Date.now() };
+    if (sheetKey === key) paintHist();
+  }).catch(() => { if (!sheetHist[key]) sheetHist[key] = { items: [], at: Date.now(), err: true }; if (sheetKey === key) paintHist(); });
+}
+function histDay(t) {
+  const d = new Date(t), n = new Date();
+  const ymd = x => x.getFullYear() * 10000 + x.getMonth() * 100 + x.getDate();
+  if (ymd(d) === ymd(n)) return 'Hoje';
+  const y = new Date(n); y.setDate(n.getDate() - 1);
+  if (ymd(d) === ymd(y)) return 'Ontem';
+  return d.toLocaleDateString('pt-PT', { day: '2-digit', month: '2-digit' });
+}
+function paintHist() {
+  const el = document.getElementById('ds-hist');
+  if (!el || !sheetKey) return;
+  const c = sheetHist[sheetKey];
+  if (!c) { el.innerHTML = '<div class="ds-hist-h">Atividade</div><p class="ds-hist-empty">A carregar…</p>'; return; }
+  if (!c.items.length) { el.innerHTML = `<div class="ds-hist-h">Atividade</div><p class="ds-hist-empty">${c.err ? 'Histórico indisponível' : 'Sem atividade recente'}</p>`; return; }
+  const items = c.items.slice(0, sheetHistMore ? 30 : 5);
+  let last = '';
+  const rows = items.map(it => {
+    const day = histDay(it.at);
+    const head = day !== last ? `<div class="ds-hist-day">${day}</div>` : '';
+    last = day;
+    return `${head}<div class="ds-hist-row"><span>${it.text}</span><time>${new Date(it.at).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}</time></div>`;
+  }).join('');
+  const more = c.items.length > 5 ? `<button class="ds-hist-more">${sheetHistMore ? 'Ver menos' : 'Ver mais'}</button>` : '';
+  el.innerHTML = `<div class="ds-hist-h">Atividade</div>${rows}${more}`;
+  el.querySelector('.ds-hist-more')?.addEventListener('click', () => { sheetHistMore = !sheetHistMore; paintHist(); document.getElementById('dev-sheet')._sz = null; placeSheet(); });
+}
 var sheetKey = null;   // var: updateAll pode correr antes de chegar aqui
 var sheetSig = '';
 var sheetDrag = false;                                // enquanto se arrasta um controlo, o SSE não o redesenha
@@ -3501,11 +3538,14 @@ window.addEventListener('resize', () => { document.getElementById('dev-sheet')._
 function openSheet(key) {
   sheetKey = key;
   sheetSig = '';
+  sheetHistMore = false;
+  fetchHist(key);
   document.getElementById('dev-sheet').hidden = false;
   closePets?.();
   renderSheet();
   requestRender();
 }
+window.domoSheet = key => openSheet(key);       // teste/atalho: abre a ficha de um aparelho
 function closeSheet() {
   if (!sheetKey) return;
   sheetKey = null;
@@ -3558,6 +3598,8 @@ function renderSheet() {
   const sig = JSON.stringify([d.st, d.offline, d.state]);
   if (sig === sheetSig || sheetDrag) return;
   sheetSig = sig;
+  clearTimeout(sheetHistTimer);                                   // o estado mudou: o histórico ganha uma linha nova
+  const hk = sheetKey; sheetHistTimer = setTimeout(() => { if (sheetKey === hk) fetchHist(hk, true); }, 2500);
   document.getElementById('ds-ic').setAttribute('href', `#${deviceIcon(sheetKey, d)}`);
   document.getElementById('ds-name').textContent = d.name;
   document.getElementById('ds-sub').textContent = deviceMetaBase(d);
@@ -3572,7 +3614,8 @@ function renderSheet() {
   }).join('');
   const off = d.offline && d.st.controls.length ? '<p class="ds-note">Offline — os controlos ficam ativos quando voltar a ligar.</p>' : '';
   const body = document.getElementById('ds-body');
-  body.innerHTML = `${reads ? `<div class="ds-chips">${reads}</div>` : ''}${off}${ctl ? `<div class="${d.offline ? 'ds-disabled' : ''}">${ctl}</div>` : ''}`;
+  body.innerHTML = `${reads ? `<div class="ds-chips">${reads}</div>` : ''}${off}${ctl ? `<div class="${d.offline ? 'ds-disabled' : ''}">${ctl}</div>` : ''}<div class="ds-hist" id="ds-hist"></div>`;
+  paintHist();
   body.querySelectorAll('input[type=range]').forEach(inp => {
     const c = d.st.controls[inp.dataset.i];
     const out = body.querySelector(`[data-out="${inp.dataset.i}"]`);

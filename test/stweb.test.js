@@ -57,3 +57,21 @@ test('máquina: arrancar/retomar é setMachineState run; pausar é pause', () =>
   assert.deepEqual(stCommandFor({ type: 'laundry' }, d, true)[0], { component: 'main', capability: 'washerOperatingState', command: 'setMachineState', arguments: ['run'] });
   assert.equal(stCommandFor({ type: 'laundry' }, d, false)[0].arguments[0], 'pause');
 });
+
+// Histórico de atividade e consumo (powerConsumptionReport)
+const { activityItem } = require('../lib/stweb');
+test('atividade: traduz para português e ignora o ruído', () => {
+  const ev = (attributeName, attributeValue, capability = 'x') => ({ attributeName, attributeValue, capability, epoch: 1 });
+  assert.equal(activityItem(ev('lock', 'locked')).text, 'Trancada');
+  assert.equal(activityItem(ev('machineState', 'run')).text, 'Em funcionamento');
+  assert.equal(activityItem(ev('operatingState', 'seekingCharger')).text, 'A voltar à base');
+  assert.equal(activityItem(ev('shadeLevel', 40)).text, 'Abertura 40 %');
+  assert.equal(activityItem(ev('power', 12)), null);
+  assert.equal(activityItem(ev('rssi', -60)), null);
+});
+
+test('consumo: potência média da janela quando a Samsung dá power 0', () => {
+  const d = stToDevice({ type: 'tv' }, { caps: { 'switch.switch': 'on', 'powerConsumptionReport.powerConsumption': { energy: 2500, deltaEnergy: 25, power: 0, start: '2026-12-18T21:00:00Z', end: '2026-12-18T21:15:00Z' } } });
+  assert.equal(d.powerW, 100);
+  assert.equal(d.energyKwh, 2.5);
+});

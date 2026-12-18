@@ -248,6 +248,7 @@ function stLinks() {
   });
   return links;
 }
+const historyCache = new Map();                  // key -> { t, items } do histórico da SmartThings
 const stSeen = new Set();                         // aparelhos cuja fase já vem da SmartThings (e não de um gancho antigo)
 function applySt() {
   stLinks().forEach((key, id) => {
@@ -407,6 +408,21 @@ async function handle(req, res) {
   }
 
   // API: Estado completo
+  // histórico de atividade de um aparelho da SmartThings (leitura; em cache 20 s)
+  const hm = req.method === 'GET' && url.pathname.match(/^\/api\/device\/([a-z0-9_]+)\/history$/);
+  if (hm) {
+    const key = hm[1];
+    const dev = store.devices[key];
+    const stId = dev && [...stLinks()].find(([, k]) => k === key)?.[0];
+    if (!stId) return json(res, 404, { error: 'sem histórico', detail: 'este aparelho não está na SmartThings' });
+    const c = historyCache.get(key);
+    if (c && Date.now() - c.t < 20000) return json(res, 200, { items: c.items });
+    try {
+      const items = await stweb.history(stId, 40);
+      historyCache.set(key, { t: Date.now(), items });
+      return json(res, 200, { items });
+    } catch (err) { return json(res, 502, { error: 'histórico indisponível', detail: String(err.message || err) }); }
+  }
   if (req.method === 'GET' && url.pathname === '/api/state') {
     refreshLinks();
     res.writeHead(200, { 'Content-Type': 'application/json' });
