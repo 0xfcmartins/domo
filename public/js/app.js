@@ -1418,19 +1418,19 @@ function applyPins() {
     else if (o.pinOnly) o.mesh = m;
     else o.pin = m;
   });
-  // etiqueta própria para cada aparelho com pino que ainda não tem uma
+  // etiqueta própria para cada aparelho que tem sítio no 3D (peça desenhada ou pino) e ainda não tem uma
   Object.entries(state.devices).forEach(([k, d]) => {
-    if (!d.pin) return;
+    if (!sceneObjects[k] || !['1', '2', '3'].includes(String(d.pin?.floor ?? d.floor))) return;
     let L = LABELS.find(x => x.key === k);
     if (!L) {
       L = { id: `pin_${k}`, key: k, dyn: true, floors: [], icon: deviceIcon(k, d), dy: 0.45, text: x => `<b>${x.short || x.name}</b><span>${deviceMeta(x)}</span>` };
       LABELS.push(L); mkLabelEl(L);
     }
-    if (L.dyn) L.floors = ['all', String(d.pin.floor)];
+    if (L.dyn) L.floors = [String(d.pin?.floor ?? d.floor)];
   });
-  for (let i = LABELS.length - 1; i >= 0; i--) {     // pino removido: sai a etiqueta própria
+  for (let i = LABELS.length - 1; i >= 0; i--) {     // aparelho que saiu do tablet: sai a etiqueta própria
     const L = LABELS[i];
-    if (L.dyn && !state.devices[L.key]?.pin) { L.el.remove(); L.line?.remove(); L.dot?.remove(); LABELS.splice(i, 1); }
+    if (L.dyn && !(state.devices[L.key] && sceneObjects[L.key])) { L.el.remove(); L.line?.remove(); L.dot?.remove(); LABELS.splice(i, 1); }
   }
 }
 const EDIT_PINS = new URLSearchParams(location.search).has('posicionar');
