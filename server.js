@@ -34,7 +34,9 @@ const TYPES = ['light', 'switch', 'blind', 'curtain', 'lock', 'charger', 'heater
 // dispositivos sem comando pelo dashboard (a máquina é controlada na app SmartThings, onde está a IA)
 const READONLY_TYPES = ['camera', 'hub', 'solar', 'laundry'];
 const FLOORS = ['1', '2', '3', 'roof'];
-const OVERRIDE_KEYS = { name: 'string', short: 'string', room: 'string', floor: 'string', planned: 'boolean', quick: 'boolean', hold: 'boolean', offline: 'boolean' };
+// por omissão, o tablet é só controlo rápido: estes tipos ficam só no /admin (cada aparelho pode ser trocado com hideTablet)
+const HIDE_ON_TABLET = ['laundry', 'heater', 'camera', 'hub'];
+const OVERRIDE_KEYS = { hideTablet: 'boolean', name: 'string', short: 'string', room: 'string', floor: 'string', planned: 'boolean', quick: 'boolean', hold: 'boolean', offline: 'boolean' };
 function applyLocal() {
   Object.entries(local.imported).forEach(([k, d]) => { if (!store.devices[k]) store.devices[k] = { state: false, powerW: 0, ...d, driver: 'ha' }; });
   Object.entries(local.overrides).forEach(([k, o]) => { if (store.devices[k]) Object.assign(store.devices[k], o); });
@@ -179,6 +181,7 @@ function refreshLinks() {
   Object.entries(store.devices).forEach(([k, d]) => {
     d.link = local.map[k]?.entity ? 'ha' : stOf.has(k) ? 'smartthings' : null;   // só o que está no HA ou na SmartThings aparece
     d.planned = !!(d.plannedCfg ?? d.planned) && !d.link;
+    d.onTablet = d.hideTablet != null ? !d.hideTablet : !HIDE_ON_TABLET.includes(d.type);
     if (d.link !== 'smartthings') delete d.st;                 // a ficha só vale enquanto vem da SmartThings
     d.virtual = !!d.stVirtual && d.link === 'smartthings';   // dispositivo virtual na SmartThings (versão antiga)
     const stCtl = d.link === 'smartthings' && !!stCommandFor(d, stweb.devices.get(stOf.get(k)), true);
@@ -241,7 +244,8 @@ function stLinks() {
   const taken = new Set(Object.values(local.stmap || {}).filter(Boolean));
   stweb.devices.forEach((d, id) => {
     if (local.stmap && id in local.stmap) { if (local.stmap[id] && store.devices[local.stmap[id]]) links.set(id, local.stmap[id]); return; }
-    const free = Object.keys(store.devices).filter(k => !taken.has(k));
+    // stVirtual: na SmartThings só existe um dispositivo virtual (simulação antiga, valores inventados) — não se liga pelo nome
+    const free = Object.keys(store.devices).filter(k => !taken.has(k) && !store.devices[k].stVirtual);
     const k = free.find(k => norm(store.devices[k].name) === norm(d.name))           // nome igual
       || free.find(k => norm(d.name).startsWith(`${norm(store.devices[k].name)} (`)); // "Câmara Pet Care (Lavandaria)"
     if (k) { links.set(id, k); taken.add(k); }

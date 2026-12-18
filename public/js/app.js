@@ -350,7 +350,7 @@ var hiddenAppliances = new Set();                 // aparelhos sem ligação: ta
 function onlyFromSmartThings(st) {
   if (!st?.devices) return;
   hiddenAppliances = new Set(Object.entries(st.devices).filter(([, d]) => d.planned && APPLIANCE_TYPES.has(d.type)).map(([k]) => k));
-  st.devices = Object.fromEntries(Object.entries(st.devices).filter(([, d]) => !d.planned && (!settings?.stOnly || d.link === 'smartthings')));
+  st.devices = Object.fromEntries(Object.entries(st.devices).filter(([, d]) => !d.planned && d.onTablet !== false && (!settings?.stOnly || d.link === 'smartthings')));
 }
 
 // Máquina da roupa: fica na app SmartThings (onde está a IA); o dashboard mostra a fase (rotinas da app
@@ -1287,7 +1287,8 @@ function updateAll() {
     if (solar) solar.genW = Math.round(energySim.snap.solarW);
     e.simulated = true;
   }
-  if (solar) e.solarKw = (solar.link || energySim) && solar.genW != null && !solar.offline ? solar.genW / 1000 : null;
+  // sem inversor ligado o solar é 0 (ainda não há painéis a medir), não um valor de exemplo
+  e.solarKw = solar && (solar.link || energySim) && solar.genW != null && !solar.offline ? solar.genW / 1000 : 0;
   let loadW = 0;                                     // soma do que os dispositivos medem (sem base inventada)
   devs.forEach(([, d]) => { if (!d.planned && !d.offline) loadW += d.powerW || 0; });
   if (energySim) loadW = Math.round(energySim.snap.loadW);
@@ -1857,8 +1858,8 @@ function updateAmbientText() {
   const loadW = Object.values(state.devices).reduce((a, d) => a + (d.planned || d.offline ? 0 : d.powerW || 0), 0);
   const solarW = (e.solarKw ?? 0) * 1000;
   document.getElementById('w-en-kwh').textContent = e.todayKwh == null ? '—' : e.todayKwh.toFixed(1);
-  const noSolar = e.solarKw == null;
-  document.getElementById('w-en-solar').textContent = noSolar ? '—' : `${(solarW / 1000).toFixed(2)} kW`;
+  const noSolar = false;
+  document.getElementById('w-en-solar').textContent = `${(solarW / 1000).toFixed(2)} kW`;
   document.getElementById('w-en-load').textContent = loadW ? `${(loadW / 1000).toFixed(2)} kW` : '—';
   const cover = loadW > 0 ? Math.min(100, Math.round(solarW / loadW * 100)) : 0;
   document.getElementById('w-en-bar').style.width = `${cover}%`;
@@ -1871,6 +1872,7 @@ function updateAmbientText() {
   document.getElementById('w-h-ev').textContent = live(D.wallbox_eqe) ? (D.wallbox_eqe.state ? kw(D.wallbox_eqe.powerW || 0) : 'Parado') : '—';
   document.getElementById('w-h-aqs').textContent = live(D.bomba_calor_aqs) && D.bomba_calor_aqs.tempC != null ? `${D.bomba_calor_aqs.tempC.toFixed(1).replace('.', ',')} °C` : '—';
   document.getElementById('w-home-temp').textContent = tempTxt(c.indoorTemp, '°');
+  ['w-h-door', 'w-h-gate', 'w-h-ev', 'w-h-aqs'].forEach(id => { const el = document.getElementById(id); el.parentElement.hidden = el.textContent === '—'; });   // só o que existe
 }
 function enterAmbient() {
   if (ambient) return;

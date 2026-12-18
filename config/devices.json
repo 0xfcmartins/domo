@@ -75,7 +75,8 @@
       "floor": "2",
       "type": "switch",
       "planned": true,
-      "stVirtual": true
+      "stVirtual": true,
+      "hideTablet": true
     },
     "cortina_sala": {
       "name": "Living Room Curtain",

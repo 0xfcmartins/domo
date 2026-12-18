@@ -229,7 +229,7 @@ function renderDevices() {
   const byFloor = {};
   rows.forEach(r => (byFloor[r[1].floor] ||= []).push(r));
   const imported = haCfg.local.imported || {};
-  let html = '<thead><tr><th>Dispositivo</th><th>Tipo</th><th>Ligação</th><th>Estado</th><th>Controlo</th><th>Entidade Home Assistant</th><th>Planeado</th><th>Acesso rápido</th><th></th></tr></thead><tbody>';
+  let html = '<thead><tr><th>Dispositivo</th><th>Tipo</th><th>Ligação</th><th>Estado</th><th>Controlo</th><th>Entidade Home Assistant</th><th>Planeado</th><th>No tablet</th><th>Acesso rápido</th><th></th></tr></thead><tbody>';
   ['1', '2', '3', 'roof'].filter(f => byFloor[f]).forEach(f => {
     html += `<tr class="group"><td colspan="9">${FLOOR_PT[f]}</td></tr>`;
     byFloor[f].forEach(([k, d]) => {
@@ -242,6 +242,7 @@ function renderDevices() {
         <td>${ctlButton(k, d)}</td>
         <td><select data-map="${k}" ${!entities.length && !ent ? 'disabled title="Sem entidades: configura o Home Assistant"' : ''}>${entityOptions(ent, k)}</select></td>
         <td><button class="switch ${d.planned ? 'on' : ''}" data-planned="${k}" aria-label="Planeado"></button></td>
+        <td><button class="switch ${d.onTablet === false ? '' : 'on'}" data-tablet="${k}" aria-label="Mostrar no tablet"></button></td>
         <td><button class="switch ${quick.includes(k) ? 'on' : ''}" data-quick="${k}" ${d.planned ? 'disabled' : ''} aria-label="Acesso rápido"></button></td>
         <td>${imported[k] ? `<button class="btn small" data-remove="${k}">Remover</button>` : ''}</td>
       </tr>`;
@@ -261,6 +262,11 @@ $('#dev-table').addEventListener('click', e => {
   if (p) {
     const k = p.dataset.planned;
     run(api('/api/admin/device', { key: k, planned: !store.devices[k].planned }), 'Guardado').then(j => { haCfg.local = j.local; }).catch(() => {});
+  }
+  const tb = e.target.closest('[data-tablet]');
+  if (tb) {
+    const k = tb.dataset.tablet;
+    run(api('/api/admin/device', { key: k, hideTablet: store.devices[k].onTablet !== false }), 'Guardado').then(j => { haCfg.local = j.local; }).catch(() => {});
   }
   const qb = e.target.closest('[data-quick]');
   if (qb && !qb.disabled) toggleQuick(qb.dataset.quick).catch(() => {});
