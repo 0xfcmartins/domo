@@ -36,6 +36,8 @@ var DEMO = qs.get('demo') === '1';
 var ENERGY_SIM = DEMO || qs.get('sim') === '1';
 // Tablet de parede (/): só controlo rápido. Operador no PC local (/operador): energia, animais, definições.
 const OPERATOR = document.documentElement.classList.contains('op');
+const PHONE = document.documentElement.classList.contains('phone');          // telemóvel: layout vertical, 3D leve
+const MINI = document.documentElement.classList.contains('phone-mini');      // Flip dobrado (ecrã de capa): sem 3D
 const isTouch = window.matchMedia('(pointer: coarse)').matches;
 // a qualidade do tablet é escolhida no operador (tabletQuality); a do PC fica só no PC (quality)
 const storedQuality = (() => { try { return JSON.parse(localStorage.getItem('domo.settings') || '{}')[OPERATOR ? 'quality' : 'tabletQuality']; } catch { return null; } })();
@@ -139,7 +141,7 @@ controls.addEventListener('end', () => { controlsActive = false; });
 // Render a pedido: o tablet só desenha quando algo muda (poupa bateria/CPU e evita aquecer)
 let renderFrames = 2;
 let shadowsDirty = true;
-function requestRender(frames = 2) { renderFrames = Math.max(renderFrames, frames); }
+function requestRender(frames = 2) { if (MINI) return; renderFrames = Math.max(renderFrames, frames); }
 function invalidateShadows() { shadowsDirty = true; requestRender(); }
 controls.addEventListener('change', () => requestRender());
 window.addEventListener('resize', () => requestRender());
@@ -164,6 +166,10 @@ function computeFreeRect() {
   const right = box('.right-col');
   const bottom = box('.bottom-row');
   if (document.body.classList.contains('ambient')) return { l: 0, t: h * 0.04, r: w, b: h * 0.78 };
+  if (PHONE) {                                              // telemóvel: o 3D fica entre a barra de cima e o painel arrastável
+    const ps = document.getElementById('phone-sheet');       // position: fixed → offsetParent é null, por isso não passa por box()
+    return { l: 0, t: top ? top.bottom : 0, r: w, b: ps ? ps.getBoundingClientRect().top + 14 : h };
+  }
   const r = { l: 0, t: top ? top.bottom : 0, r: w, b: bottom ? bottom.top + 30 : h };
   if (!isPortrait()) {
     if (left) r.l = left.right;
@@ -187,6 +193,50 @@ function updateFraming() {
   camera.aspect = w / h;
   camera.setViewOffset(w, h, w / 2 - cx, h / 2 - cy, w, h);
   camera.updateProjectionMatrix();
+}
+
+// Telemóvel: o 3D ocupa o ecrã e as cenas, o acesso rápido e os aparelhos do piso vão para um painel
+// arrastável por baixo (3 alturas: só cenas, meio, cheio). Os mesmos cartões e controlos do tablet.
+function initPhoneSheet() {
+  if (!PHONE) return;
+  const sheet = document.createElement('div');
+  sheet.id = 'phone-sheet';
+  const handle = document.createElement('button');
+  handle.className = 'ps-handle';
+  handle.setAttribute('aria-label', 'Painel de controlo');
+  handle.innerHTML = '<i></i>';
+  const body = document.createElement('div');
+  body.className = 'ps-body';
+  ['.bottom-row', '.quick-card', '.right-col'].forEach(sel => { const n = document.querySelector(sel); if (n) body.append(n); });
+  sheet.append(handle, body);
+  document.body.append(sheet);
+  const stops = () => [Math.round(window.innerHeight * 0.17), Math.round(window.innerHeight * 0.46), Math.round(window.innerHeight * 0.86)];
+  let h = stops()[1];
+  let startY = 0, startH = 0, drag = false, moved = false;
+  const apply = (v, anim) => { h = v; sheet.style.transition = anim ? 'height 0.25s ease' : 'none'; sheet.style.height = `${v}px`; };
+  apply(h, false);
+  const reframe = () => { updateFraming(); requestRender(); };
+  handle.addEventListener('pointerdown', e => { drag = true; moved = false; startY = e.clientY; startH = h; handle.setPointerCapture(e.pointerId); });
+  handle.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const dy = startY - e.clientY;
+    if (Math.abs(dy) > 4) moved = true;
+    const s = stops();
+    apply(Math.min(s[2], Math.max(s[0], startH + dy)), false);
+    reframe();
+  });
+  const end = () => {
+    if (!drag) return;
+    drag = false;
+    const s = stops();
+    const t = moved ? s.reduce((a, b) => (Math.abs(b - h) < Math.abs(a - h) ? b : a)) : (h < s[1] - 10 ? s[1] : h < s[2] - 10 ? s[2] : s[0]);   // toque: sobe um nível (e volta a baixo)
+    apply(t, true);
+    setTimeout(reframe, 280);
+  };
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+  window.addEventListener('resize', () => { const s = stops(); apply(s.reduce((a, b) => (Math.abs(b - h) < Math.abs(a - h) ? b : a)), false); reframe(); });
+  setTimeout(reframe, 50);
 }
 
 // Curvas de animação (cubic-bezier como no CSS), resolvidas por bisseção: estáveis em qualquer curva
@@ -1497,7 +1547,7 @@ function updateLabelPositions() {
   const h = window.innerHeight;
   sheetAnchor = null;
   LABELS.forEach(L => {
-    let visible = L.floors.includes(activeFloor) && !L.missing;
+    let visible = L.floors.includes(activeFloor) && !L.missing && !(PHONE && L.pet);
     if (visible) {
       if (L.key) {
         const obj = sceneObjects[L.key];
@@ -1739,7 +1789,7 @@ Object.values(sceneObjects).forEach(o => {
 // pára, desenha-se em alta qualidade (AO + resolução total). No perfil leve é UM frame; no normal
 // a AO entra em ~1/4 s (cerca de 15 frames) para não aparecer de golpe.
 // ---------------------------------------------------------------------------
-const AO_ENABLED = qs.get('ao') !== '0';
+const AO_ENABLED = qs.get('ao') !== '0' && !PHONE;          // sem oclusão ambiente no telemóvel (poupa bateria)
 let composer = null;
 let gtaoPass = null;
 const AO_STRENGTH = 0.9;
@@ -1976,7 +2026,7 @@ function updateAmbientText() {
   ['w-h-door', 'w-h-gate', 'w-h-ev', 'w-h-aqs'].forEach(id => { const el = document.getElementById(id); el.parentElement.hidden = el.textContent === '—'; });   // só o que existe
 }
 function enterAmbient() {
-  if (ambient) return;
+  if (ambient || PHONE) return;                     // sem modo ambiente no telemóvel
   closeEnergy();
   closePets();
   ambient = true;
@@ -2425,6 +2475,7 @@ PETS.forEach(p => {
   a.add(m);
   a.rotation.y = Math.random() * Math.PI * 2;
   petAnchors[p.id] = a;
+  if (PHONE) a.visible = false;                      // sem animais no telemóvel
   m.userData.legs.forEach(l => { l.userData.hip = l.position.y; });
   petRt[p.id] = { model: m, route: [], seg: null, pose: 'stand', act: null, actUntil: 0, actSide: 1, run: false, phase: Math.random() * 6 };
   sceneObjects[`pet_${p.id}`] = { mesh: a };
@@ -2689,6 +2740,7 @@ if (DEMO) {
 }
 
 function updatePets(dt, now) {
+  if (PHONE) return false;                          // os animais (simulados) não existem no telemóvel
   let active = false;
   PETS.forEach(p => {
     const rt = petRt[p.id];
@@ -3353,6 +3405,7 @@ applyTimeOfDay = function (hour) {
 
 // Permite abrir diretamente um piso: ?floor=1|2|3|all  e  ?roof=1
 const params = qs;
+initPhoneSheet();
 updateFraming();
 // vista de arranque: ?floor= (depuração), senão a última usada neste aparelho; sem nenhuma, a
 // cobertura guardada nas definições pede a casa completa

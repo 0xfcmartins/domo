@@ -5,8 +5,8 @@
   "lang": "pt-PT",
   "start_url": "/",
   "scope": "/",
-  "display": "fullscreen",
-  "orientation": "landscape",
+  "display": "standalone",
+  "orientation": "any",
   "background_color": "#2e2a26",
   "theme_color": "#b9aea4",
   "icons": [
