@@ -24,7 +24,7 @@
 
   --ink: #f7f5f2;
   --muted: rgba(247, 245, 242, 0.74);
-  --faint: rgba(247, 245, 242, 0.38);
+  --faint: rgba(247, 245, 242, 0.62);
 
   --lime: #bfe59a;
   --lime-2: #98cf68;
@@ -1865,7 +1865,7 @@ html.phone .scene-name { font-size: 0.88rem; }
 html.phone .quick-grid { grid-template-columns: repeat(4, 1fr); }
 html.phone .dev-grid { grid-template-columns: repeat(2, 1fr); }
 html.phone .dev-tile { min-height: 96px; }
-html.phone .dev-tile button, html.phone .dev-tile [role="button"] { min-height: 44px; }
+html.phone .dev-tile [role="button"] { min-height: 44px; }
 
 /* sem o que não faz sentido no telemóvel */
 html.phone #energy-open, html.phone #energy-view, html.phone #pets-view, html.phone #settings-panel, html.phone .ds-ctl-laundry { display: none !important; }
@@ -1890,3 +1890,31 @@ html.phone .tag-text span:nth-child(2) { display: none; }          /* só o nome
 html.phone .scene { flex-direction: column; justify-content: center; align-items: center; padding: 8px 4px; gap: 4px; text-align: center; }
 html.phone .scene-ic { position: static; transform: none; width: 28px; height: 28px; }
 html.phone .scene-name { font-size: 0.78rem; white-space: normal; line-height: 1.15; overflow: visible; text-overflow: clip; }
+
+
+/* ---- ronda UX: contraste, offline discreto, tamanhos mínimos, cenas ---- */
+.dev-tile.offline .dev-meta, .quick.offline .quick-meta { color: var(--muted); }
+.dev-name { font-size: 0.98rem; }
+.dev-meta { font-size: 0.86rem; }
+html.tablet .dev-meta, html.tablet .quick-meta { font-size: 0.9rem; }
+.chip-row .chip:has(span:only-child[id]) { }
+.scene-go { display: none; }
+.scene { padding-right: 12px; min-height: 56px; }
+.scene.ran::after { content: 'feito'; position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: 0.78rem; color: var(--lime); }
+.tag::after { content: ''; position: absolute; inset: -8px; }          /* área de toque maior sem mudar o desenho */
+#conn-status:not(.offline) { display: none; }          /* o ícone de rede só aparece quando há falha */
+.chip-row[hidden] { display: none; }
+
+/* ---- telemóvel: correções da avaliação ---- */
+html.phone .dev-tile button:not(.ctl-toggle):not(.toggle) { min-height: 44px; }
+html.phone .ctl-toggle { height: 24px; min-height: 0; position: relative; }
+html.phone .ctl-toggle::before { content: ''; position: absolute; inset: -10px -6px; }
+html.phone .dev-name { overflow-wrap: anywhere; }
+html.phone .clock { display: none; }
+html.phone .seg { display: grid; grid-template-columns: repeat(4, 1fr); }
+html.phone .quick-card:has(.quick-grid:empty) { display: none; }
+html.phone .dev-sheet { max-height: 72dvh; }
+html.phone .ds-ctl input[type=range] { height: 44px; }
+html.phone-mini .scene-ic { display: none; }
+html.phone-mini .scene { min-height: 64px; }
+html.phone-mini .scene-name { font-size: 1rem; }

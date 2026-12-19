@@ -210,7 +210,7 @@ function initPhoneSheet() {
   ['.bottom-row', '.quick-card', '.right-col'].forEach(sel => { const n = document.querySelector(sel); if (n) body.append(n); });
   sheet.append(handle, body);
   document.body.append(sheet);
-  const stops = () => [Math.round(window.innerHeight * 0.17), Math.round(window.innerHeight * 0.46), Math.round(window.innerHeight * 0.86)];
+  const stops = () => [Math.round(window.innerHeight * 0.17), Math.round(window.innerHeight * 0.58), Math.round(window.innerHeight * 0.86)];
   let h = stops()[1];
   let startY = 0, startH = 0, drag = false, moved = false;
   const apply = (v, anim) => { h = v; sheet.style.transition = anim ? 'height 0.25s ease' : 'none'; sheet.style.height = `${v}px`; };
@@ -966,7 +966,7 @@ function deviceMeta(d) {
 }
 function deviceMetaBase(d) {
   if (!d.link && !DEMO) return 'Sem ligação';
-  if (d.offline) return 'Offline';
+  if (d.offline) return 'Sem ligação';
   switch (d.type) {
     case 'blind': return d.state ? 'Aberto' : 'Fechado';
     case 'charger': return d.state ? `A carregar · ${kw(d.powerW)}` : 'Parado';
@@ -975,7 +975,7 @@ function deviceMetaBase(d) {
     case 'heater': return `${d.tempC == null ? '' : `${d.tempC.toFixed(1).replace('.', ',')} °C · `}${d.state ? 'Ligada' : 'Desligada'}`;
     case 'curtain': return d.state ? 'Aberta' : 'Fechada';
     case 'vacuum': return d.state ? 'A aspirar' : 'Na base';
-    case 'hub': return 'Online';
+    case 'hub': return 'Ligado';
     case 'solar': return `A produzir · ${kw(d.genW ?? 0)}`;
     case 'switch': return d.state ? 'Ligado' : 'Desligado';
     case 'tv': return d.state ? (d.media ? `Ligada · ${d.media}` : 'Ligada') : 'Desligada';
@@ -1010,7 +1010,6 @@ function deviceTile(key, d) {
   let bottom = '';
   if (d.planned) top = '<span class="dev-badge">Planeado</span>';
   else if (!d.link && !DEMO) top = '<span class="dev-badge warn">Sem ligação</span>';
-  else if (d.offline) top = '<span class="dev-badge warn">Offline</span>';
   else if (TOGGLE_TYPES.has(d.type) && ctl) top = '<button class="toggle ctl-toggle" aria-label="Ligar/desligar"></button>';
   else if (d.type === 'camera') bottom = '<button class="ctl-pill" data-act="view"><svg><use href="#i-cam"/></svg>Ver</button>';
   else if (d.type === 'laundry') bottom = `${ctl ? '<button class="ctl-pill" data-act="main"><span class="ctl-txt"></span></button>' : ''}<button class="ctl-pill" data-act="st"><svg><use href="#i-arrow"/></svg>Abrir SmartThings</button>`;
@@ -1171,7 +1170,7 @@ const QUICK_DONE = {
 };
 function quickMeta(d) {
   if (!d.link && !DEMO) return 'Sem ligação';
-  if (d.offline) return 'Offline';
+  if (d.offline) return 'Sem ligação';
   switch (d.type) {
     case 'lock': return d.state ? 'Trancada' : 'Destrancada';
     case 'blind': return d.state ? 'Aberto' : 'Fechado';
@@ -1267,8 +1266,16 @@ function drawEnergyChart() {
 
 let gridSig = '';
 const tileEls = new Map();
+let floorChosen = false;
 function updateAll() {
   if (DEMO) demoApply();
+  if (!floorChosen && backendOnline && Object.keys(state.devices).length) {   // ecrã inicial: não abrir num piso vazio
+    floorChosen = true;
+    const n = { 1: 0, 2: 0, 3: 0 };
+    Object.values(state.devices).forEach(d => { if (!d.planned && n[d.floor] != null) n[d.floor]++; });
+    const best = Object.keys(n).sort((a, b) => n[b] - n[a])[0];
+    if (activeFloor !== 'all' && n[activeFloor] === 0 && n[best] > 0) selectFloor(best, { instant: true });
+  }
   if (typeof renderSheet === 'function') renderSheet();
   Object.entries(sceneObjects).forEach(([k, o]) => {     // o que não está na SmartThings nem no HA não se desenha
     if (o.mesh && !k.startsWith('pet_')) { const v = !hiddenAppliances.has(k); if (o.mesh.visible !== v) { o.mesh.visible = v; invalidateShadows(); } }
@@ -1334,6 +1341,7 @@ function updateAll() {
   document.getElementById('humidity').textContent = c.humidity == null ? 'sem sensor' : `${c.humidity}% HR`;
   document.getElementById('chip-temp').textContent = tempTxt(c.indoorTemp, ' °C');
   document.getElementById('chip-hum').textContent = c.humidity == null ? '—' : `${c.humidity}%`;
+  document.getElementById('chip-temp').closest('.chip-row').hidden = c.indoorTemp == null && c.humidity == null;   // sem sensores não há chips com traços
   document.querySelectorAll('#climate-modes button').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
 
   // Energia
@@ -1460,6 +1468,7 @@ function updateLabelContent() {
       return;
     }
     L.textEl.innerHTML = L.text(d);
+    L.empty = /<span>\s*[—-]?\s*<\/span>\s*$/.test(L.textEl.innerHTML);   // 'Sala —': sem valor, não se mostra
     L.el.classList.toggle('on', L.on ? !!L.on(d) : !!d.state && !d.offline);
   });
 }
@@ -1547,7 +1556,7 @@ function updateLabelPositions() {
   const h = window.innerHeight;
   sheetAnchor = null;
   LABELS.forEach(L => {
-    let visible = L.floors.includes(activeFloor) && !L.missing && !(PHONE && L.pet);
+    let visible = L.floors.includes(activeFloor) && !L.missing && !L.empty && !(PHONE && L.pet);
     if (visible) {
       if (L.key) {
         const obj = sceneObjects[L.key];
@@ -3768,7 +3777,7 @@ function renderSheet() {
     if (c.kind === 'buttons') return `<div class="ds-ctl"><div class="ds-ctl-head"><span>${esc(c.label)}</span></div><div class="ds-seg">${c.options.map(([o, l]) => `<button data-i="${i}" data-cmd="${esc(o)}">${esc(l)}</button>`).join('')}</div></div>`;
     return `<div class="ds-ctl"><div class="ds-ctl-head"><span>${esc(c.label)}</span><b>${esc(c.valueLabel ?? c.value ?? '—')}</b></div><div class="ds-modes">${c.options.map(([o, l]) => `<button data-i="${i}" data-val="${esc(o)}" class="${o === c.value ? 'on' : ''}">${esc(l)}</button>`).join('')}</div></div>`;
   }).join('');
-  const off = d.offline && d.st.controls.length ? '<p class="ds-note">Offline — os controlos ficam ativos quando voltar a ligar.</p>' : '';
+  const off = d.offline && d.st.controls.length ? '<p class="ds-note">Sem ligação — os controlos ficam ativos quando voltar a ligar.</p>' : '';
   const body = document.getElementById('ds-body');
   body.innerHTML = `${reads ? `<div class="ds-chips">${reads}</div>` : ''}${off}${ctl ? `<div class="${d.offline ? 'ds-disabled' : ''}">${ctl}</div>` : ''}<div class="ds-hist" id="ds-hist"></div>`;
   paintHist();
