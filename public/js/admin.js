@@ -1,5 +1,6 @@
 // /admin — painel de controlo da Casa E (PC). Sem 3D: estado ao vivo por SSE, controlo dos
 // dispositivos, ligação ao Home Assistant, energia e animais (simulados até haver dados reais).
+import './auth.js';
 import { simulateDay, nowSnapshot, history as energyHistory, KWP, TARIFF_BUY } from './energy.js';
 
 const $ = sel => document.querySelector(sel);
@@ -63,7 +64,7 @@ function stateText(d) {
 const ACTION = {
   blind: d => (d.state ? 'Fechar' : 'Abrir'), curtain: d => (d.state ? 'Fechar' : 'Abrir'),
   lock: d => (d.state ? 'Destrancar' : 'Trancar'), charger: d => (d.state ? 'Pausar' : 'Retomar'),
-  vacuum: d => (d.state ? 'Para a base' : 'Aspirar'), laundry: d => (d.phase === 'paused' ? 'Retomar' : 'Pausar')
+  vacuum: d => (d.state ? 'Para a base' : 'Aspirar'), laundry: d => (d.phase === 'paused' ? 'Retomar' : ['idle', 'done'].includes(d.phase) ? 'Iniciar' : 'Pausar')
 };
 const canControl = d => !d.planned && !d.offline && (!READONLY.has(d.type) || d.type === 'laundry') && d.readOnly === false;
 async function command(key) {
@@ -145,7 +146,7 @@ function render() {
   if (view === 'overview') renderOverview();
   if (view === 'devices') renderDevices();
   if (view === 'ha') renderHa();
-  if (view === 'settings') renderSettings();
+  if (view === 'settings') { renderSettings(); renderPairing(); }
   if (view === 'pets') renderPets();
 }
 
@@ -229,7 +230,7 @@ function renderDevices() {
   const byFloor = {};
   rows.forEach(r => (byFloor[r[1].floor] ||= []).push(r));
   const imported = haCfg.local.imported || {};
-  let html = '<thead><tr><th>Dispositivo</th><th>Tipo</th><th>Ligação</th><th>Estado</th><th>Controlo</th><th>Entidade Home Assistant</th><th>Planeado</th><th>Acesso rápido</th><th></th></tr></thead><tbody>';
+  let html = '<thead><tr><th>Dispositivo</th><th>Tipo</th><th>Ligação</th><th>Estado</th><th>Controlo</th><th>Entidade Home Assistant</th><th>Planeado</th><th>No tablet</th><th>Acesso rápido</th><th></th></tr></thead><tbody>';
   ['1', '2', '3', 'roof'].filter(f => byFloor[f]).forEach(f => {
     html += `<tr class="group"><td colspan="9">${FLOOR_PT[f]}</td></tr>`;
     byFloor[f].forEach(([k, d]) => {
@@ -242,6 +243,7 @@ function renderDevices() {
         <td>${ctlButton(k, d)}</td>
         <td><select data-map="${k}" ${!entities.length && !ent ? 'disabled title="Sem entidades: configura o Home Assistant"' : ''}>${entityOptions(ent, k)}</select></td>
         <td><button class="switch ${d.planned ? 'on' : ''}" data-planned="${k}" aria-label="Planeado"></button></td>
+        <td><button class="switch ${d.onTablet === false ? '' : 'on'}" data-tablet="${k}" aria-label="Mostrar no tablet"></button></td>
         <td><button class="switch ${quick.includes(k) ? 'on' : ''}" data-quick="${k}" ${d.planned ? 'disabled' : ''} aria-label="Acesso rápido"></button></td>
         <td>${imported[k] ? `<button class="btn small" data-remove="${k}">Remover</button>` : ''}</td>
       </tr>`;
@@ -261,6 +263,11 @@ $('#dev-table').addEventListener('click', e => {
   if (p) {
     const k = p.dataset.planned;
     run(api('/api/admin/device', { key: k, planned: !store.devices[k].planned }), 'Guardado').then(j => { haCfg.local = j.local; }).catch(() => {});
+  }
+  const tb = e.target.closest('[data-tablet]');
+  if (tb) {
+    const k = tb.dataset.tablet;
+    run(api('/api/admin/device', { key: k, hideTablet: store.devices[k].onTablet !== false }), 'Guardado').then(j => { haCfg.local = j.local; }).catch(() => {});
   }
   const qb = e.target.closest('[data-quick]');
   if (qb && !qb.disabled) toggleQuick(qb.dataset.quick).catch(() => {});
@@ -525,6 +532,27 @@ $('#set-list').addEventListener('click', e => {
   if (b.dataset.v === undefined) v = !s[k];
   else v = typeof s[k] === 'number' || /^[0-9.]+$/.test(b.dataset.v) ? Number(b.dataset.v) : b.dataset.v;
   run(api('/api/settings', { [k]: v }), 'Aplicado no tablet').catch(() => {});
+});
+
+// ---------------------------------------------------------------- ecrãs emparelhados
+async function renderPairing() {
+  try {
+    const { devices, you } = await api('/api/admin/pairing');
+    const when = t => (t ? new Date(t).toLocaleString('pt-PT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
+    $('#pair-table').innerHTML = '<thead><tr><th>Ecrã</th><th>Tipo</th><th>Emparelhado</th><th>Último acesso</th><th>Abre portas</th><th></th></tr></thead><tbody>' +
+      (devices.map(d => `<tr><td class="name"><b>${esc(d.name)}</b>${d.id === you ? ' <span class="tag ha">este ecrã</span>' : ''}</td><td>${d.role === 'telemovel' ? 'Telemóvel' : 'Tablet'}</td><td class="muted">${when(d.created)}</td><td class="muted">${when(d.lastSeen)}</td>
+        <td><button class="switch ${d.secure ? 'on' : ''}" data-secure="${esc(d.id)}" aria-label="Abre portas"></button></td>
+        <td><button class="btn small" data-revoke="${esc(d.id)}">Revogar</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">Nenhum ecrã emparelhado ainda (o PC do servidor não precisa).</td></tr>') + '</tbody>';
+  } catch (e) { $('#pair-table').innerHTML = `<tr><td class="muted">${esc(e.message)}</td></tr>`; }
+}
+$('#pair-table').addEventListener('click', e => {
+  const sb = e.target.closest('[data-secure]');
+  if (sb) run(api('/api/admin/secure', { id: sb.dataset.secure, secure: !sb.classList.contains('on') }), 'Guardado').then(renderPairing).catch(() => {});
+  const rb = e.target.closest('[data-revoke]');
+  if (rb) {
+    if (rb.dataset.armed !== '1') { rb.dataset.armed = '1'; rb.textContent = 'Confirmar'; return; }
+    run(api('/api/admin/revoke', { id: rb.dataset.revoke }), 'Ecrã revogado').then(renderPairing).catch(() => {});
+  }
 });
 
 // ---------------------------------------------------------------- registo

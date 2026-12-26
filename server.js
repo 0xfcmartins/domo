@@ -11,6 +11,9 @@ try {
   });
 } catch { /* sem .env */ }
 const { HomeAssistant, entityToDevice, deviceToService, suggestType, laundryFromPower } = require('./lib/ha');
+const { writeJsonAtomic, readJsonSafe } = require('./lib/atomic');
+const { backupConfig } = require('./lib/backup');
+const { Auth, parseCookies } = require('./lib/auth');
 const { SmartThingsWeb, stToDevice, stCommandFor, stDetails, stCheckCommand } = require('./lib/stweb');
 
 const PORT = process.env.PORT || 3000;
@@ -26,15 +29,17 @@ const BASE_KEYS = new Set(Object.keys(store.devices));
 // Ficheiros locais (fora do git): CONFIG_DIR permite testar com uma cópia sem mexer nos do servidor real
 const CONFIG_DIR = process.env.CONFIG_DIR ? path.resolve(process.env.CONFIG_DIR) : path.join(__dirname, 'config');
 const LOCAL_PATH = path.join(CONFIG_DIR, 'local.json');
-let local = { map: {}, imported: {}, overrides: {}, stmap: {}, hooks: {} };
-try { local = { ...local, ...JSON.parse(fs.readFileSync(LOCAL_PATH, 'utf-8')) }; } catch { /* ainda não há */ }
-function saveLocal() { fs.writeFileSync(LOCAL_PATH, JSON.stringify(local, null, 2) + '\n'); }
+let local = { map: {}, imported: {}, overrides: {}, stmap: {}, hooks: {}, pins: {} };   // pins: posição de cada aparelho no 3D
+{ const saved = readJsonSafe(LOCAL_PATH, m => console.warn('[config]', m)); if (saved) local = { ...local, ...saved }; }
+function saveLocal() { writeJsonAtomic(LOCAL_PATH, local); }
 const KEY_RE = /^[a-z0-9_]{1,40}$/;
 const TYPES = ['light', 'switch', 'blind', 'curtain', 'lock', 'charger', 'heater', 'camera', 'vacuum', 'hub', 'solar', 'ac', 'tv', 'laundry'];
 // dispositivos sem comando pelo dashboard (a máquina é controlada na app SmartThings, onde está a IA)
 const READONLY_TYPES = ['camera', 'hub', 'solar', 'laundry'];
 const FLOORS = ['1', '2', '3', 'roof'];
-const OVERRIDE_KEYS = { name: 'string', short: 'string', room: 'string', floor: 'string', planned: 'boolean', quick: 'boolean', hold: 'boolean', offline: 'boolean' };
+// por omissão, o tablet é só controlo rápido: estes tipos ficam só no /admin (cada aparelho pode ser trocado com hideTablet)
+const HIDE_ON_TABLET = ['laundry', 'heater', 'camera', 'hub'];
+const OVERRIDE_KEYS = { hideTablet: 'boolean', name: 'string', short: 'string', room: 'string', floor: 'string', planned: 'boolean', quick: 'boolean', hold: 'boolean', offline: 'boolean' };
 function applyLocal() {
   Object.entries(local.imported).forEach(([k, d]) => { if (!store.devices[k]) store.devices[k] = { state: false, powerW: 0, ...d, driver: 'ha' }; });
   Object.entries(local.overrides).forEach(([k, o]) => { if (store.devices[k]) Object.assign(store.devices[k], o); });
@@ -86,7 +91,14 @@ function safeEq(given, secret) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 const tokenOk = given => safeEq(given, local.hookToken);
-const pinOk = req => !process.env.ADMIN_PIN || safeEq(req.headers['x-admin-pin'], process.env.ADMIN_PIN);
+// Emparelhamento: o PIN da casa (ADMIN_PIN ou gerado em config/auth.json) emparelha cada ecrã uma vez;
+// as escritas do /admin pedem o PIN a cada sessão. Sem PIN não há admin: nunca fica aberto.
+const auth = new Auth({ dir: CONFIG_DIR, envPin: process.env.ADMIN_PIN, log: m => console.warn('[auth]', m) });
+const pinOk = req => auth.pinOk(req.headers['x-admin-pin']);
+const LOCAL_DEVICE = { id: 'local', name: 'Este PC (localhost)', role: 'tablet', secure: true };
+const isLoopback = req => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(req.headers.host || '');
+// ecrãs sem permissão não abrem portas nem portões (telemóveis, até o admin ativar)
+const needsSecure = dev => !!dev && (dev.type === 'lock' || dev.secure || dev.hold);
 
 // Registo curto de eventos (mostrado no /admin)
 const eventLog = [];
@@ -125,10 +137,12 @@ function cleanSettings(input) {
   return out;
 }
 store.settings = (() => {
-  try { return { ...SETTINGS_DEFAULTS, ...cleanSettings(JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf-8'))) }; }
-  catch { return { ...SETTINGS_DEFAULTS }; }            // ainda não há ficheiro: predefinições
+  const saved = readJsonSafe(SETTINGS_PATH, m => console.warn('[config]', m));
+  return { ...SETTINGS_DEFAULTS, ...(saved ? cleanSettings(saved) : {}) };      // sem ficheiro: predefinições
 })();
 const sseClients = new Set();
+const SSE_MAX = 20;
+setInterval(() => { for (const r of sseClients) r.write(': ping\n\n'); }, 25000).unref();   // mantém a ligação viva atrás de proxies
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -177,13 +191,18 @@ function refreshLinks() {
   const links = stLinks();
   const stOf = new Map([...links].map(([id, k]) => [k, id]));
   Object.entries(store.devices).forEach(([k, d]) => {
-    d.link = local.map[k]?.entity ? 'ha' : stOf.has(k) ? 'smartthings' : local.hooks?.[k] ? 'gancho' : null;
+    d.link = local.map[k]?.entity ? 'ha' : stOf.has(k) ? 'smartthings' : null;   // só o que está no HA ou na SmartThings aparece
     d.planned = !!(d.plannedCfg ?? d.planned) && !d.link;
+    if (d.floorCfg === undefined) d.floorCfg = d.floor;
+    d.pin = local.pins?.[k] || null;                           // posição escolhida no 3D (piso + x/y/z locais ao piso)
+    d.floor = d.pin?.floor ?? d.floorCfg;
+    d.onTablet = d.hideTablet != null ? !d.hideTablet : !HIDE_ON_TABLET.includes(d.type);
     if (d.link !== 'smartthings') delete d.st;                 // a ficha só vale enquanto vem da SmartThings
     d.virtual = !!d.stVirtual && d.link === 'smartthings';   // dispositivo virtual na SmartThings (versão antiga)
     const stCtl = d.link === 'smartthings' && !!stCommandFor(d, stweb.devices.get(stOf.get(k)), true);
-    // a máquina da roupa só aceita pausar/retomar a meio de um ciclo (arrancar é na própria máquina/app)
-    const laundryCtl = d.type === 'laundry' && stCtl && ['washing', 'drying', 'running', 'paused'].includes(d.phase);
+    // a máquina da roupa: pausar/retomar a meio de um ciclo; arrancar só com o controlo remoto ativado
+    // na própria máquina (ciclo preparado lá — é a regra da Samsung)
+    const laundryCtl = d.type === 'laundry' && stCtl && (['washing', 'drying', 'running', 'paused'].includes(d.phase) || (!!d.remote && ['idle', 'done'].includes(d.phase)));
     d.readOnly = !(d.link === 'ha' || (stCtl && (d.type !== 'laundry' ? !READONLY_TYPES.includes(d.type) : laundryCtl)));
   });
 }
@@ -193,6 +212,7 @@ function broadcastState() {
   store.st = stweb.getStatus();                 // idem: os cookies da SmartThings nunca saem do servidor
   const payload = `data: ${JSON.stringify(store)}\n\n`;
   for (const res of sseClients) {
+    if (res.writableLength > 1e6) { sseClients.delete(res); res.destroy(); continue; }   // cliente parado: não acumula memória
     res.write(payload);
   }
 }
@@ -240,23 +260,37 @@ function stLinks() {
   const taken = new Set(Object.values(local.stmap || {}).filter(Boolean));
   stweb.devices.forEach((d, id) => {
     if (local.stmap && id in local.stmap) { if (local.stmap[id] && store.devices[local.stmap[id]]) links.set(id, local.stmap[id]); return; }
-    const free = Object.keys(store.devices).filter(k => !taken.has(k));
+    // stVirtual: na SmartThings só existe um dispositivo virtual (simulação antiga, valores inventados) — não se liga pelo nome
+    const free = Object.keys(store.devices).filter(k => !taken.has(k) && !store.devices[k].stVirtual);
     const k = free.find(k => norm(store.devices[k].name) === norm(d.name))           // nome igual
       || free.find(k => norm(d.name).startsWith(`${norm(store.devices[k].name)} (`)); // "Câmara Pet Care (Lavandaria)"
     if (k) { links.set(id, k); taken.add(k); }
   });
   return links;
 }
+const historyInflight = new Map();               // key -> promessa em curso
+const historyCache = new Map();                  // key -> { t, items } do histórico da SmartThings
+const stSeen = new Set();                         // aparelhos cuja fase já vem da SmartThings (e não de um gancho antigo)
 function applySt() {
   stLinks().forEach((key, id) => {
     const dev = store.devices[key];
     if (!dev || local.map[key]?.entity) return;
+    if (!stSeen.has(key)) {                        // 1.ª leitura: o estado de um gancho antigo não conta como ciclo
+      stSeen.add(key);
+      if (dev.type === 'laundry') { dev.phase = 'idle'; dev.state = false; }
+    }
     const upd = { offline: false, ...stToDevice(dev, stweb.devices.get(id)), st: stDetails(stweb.devices.get(id)) };
     if (local.overrides[key]?.offline === true) upd.offline = true;
     Object.assign(dev, upd);
   });
 }
 stweb.on('update', () => { applySt(); broadcastSoon(); pushStToHa(); });
+// sem ligação à SmartThings o estado dos seus aparelhos é velho: ficam offline até a ligação voltar
+stweb.on('disconnected', () => {
+  stLinks().forEach((key) => { const d = store.devices[key]; if (d && !local.map[key]?.entity) d.offline = true; });
+  broadcastSoon();
+});
+stweb.on('connected', () => { applySt(); broadcastSoon(); });
 
 // O HA fica com tudo: cada aparelho lido da SmartThings web vira uma entidade sensor.smartthings_* no
 // HA (POST /api/states; o HA esquece-as ao reiniciar e o Domo volta a enviá-las quando se liga).
@@ -323,7 +357,7 @@ async function dispatchHardwareCommand(id, dev) {
   // SmartThings web: o mesmo comando que a página my.smartthings.com envia
   const stId = [...stLinks()].find(([, k]) => k === id)?.[0];
   if (stId) {
-    const cmds = stCommandFor(dev, stweb.devices.get(stId), dev.type === 'laundry' ? dev.phase === 'paused' : dev.state);
+    const cmds = stCommandFor(dev, stweb.devices.get(stId), dev.type === 'laundry' ? !['washing', 'drying', 'running'].includes(dev.phase) : dev.state);   // roupa: arrancar/retomar vs pausar
     if (!cmds) throw new Error('este aparelho não tem comando disponível pela SmartThings');
     await stweb.command(stId, cmds);
     logEvent('st', `${id} → ${cmds[0].capability}.${cmds[0].command}`);
@@ -377,11 +411,47 @@ const server = http.createServer(async (req, res) => {
 process.on('unhandledRejection', err => { console.error('[unhandledRejection]', err); });
 process.on('uncaughtException', err => { console.error('[uncaughtException]', err); });
 
+// Hosts aceites no cabeçalho Host: protege contra "DNS rebinding" (um site externo a falar com o servidor da casa)
+function hostAllowed(hostHeader) {
+  const h = String(hostHeader || '').toLowerCase().replace(/:\d+$/, '').replace(/^\[(.*)\]$/, '$1');
+  if (!h) return false;
+  const os = require('os');
+  const ok = new Set(['localhost', '127.0.0.1', '::1', os.hostname().toLowerCase(), `${os.hostname().toLowerCase()}.local`, ...lanIps()]);
+  String(process.env.ALLOWED_HOSTS || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean).forEach(x => ok.add(x));
+  return ok.has(h);
+}
+const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
+
 async function handle(req, res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Content-Security-Policy', CSP);
+  if (!hostAllowed(req.headers.host)) { res.writeHead(421, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('Host não autorizado (define ALLOWED_HOSTS no .env se usas outro nome)'); }
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+
+  // Quem é este ecrã? O PC do servidor (localhost) é de confiança; os outros têm de estar emparelhados
+  req.device = (process.env.TRUST_LOOPBACK !== '0' && isLoopback(req)) ? LOCAL_DEVICE : auth.verify(parseCookies(req.headers.cookie).domo);
 
   const blocked = crossSiteBlocked(req, url);
   if (blocked) return json(res, 403, { error: 'Pedido recusado', detail: blocked });
+
+  // Emparelhar este ecrã com o PIN da casa (devolve um cookie; no servidor só fica o hash)
+  if (req.method === 'POST' && url.pathname === '/api/pair') {
+    const b = await readJsonBody(req);
+    const r = auth.pair(b.pin, { name: b.name, role: b.role, ip: req.socket.remoteAddress });
+    if (r.error) { logEvent('erro', `emparelhamento recusado (${req.socket.remoteAddress}): ${r.error}`); return json(res, r.retryS ? 429 : 403, r); }
+    const secure = req.socket.encrypted || /^https/i.test(req.headers['x-forwarded-proto'] || '') ? '; Secure' : '';
+    res.setHeader('Set-Cookie', `domo=${r.token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000${secure}`);
+    logEvent('admin', `ecrã emparelhado: ${r.device.name} (${r.device.role})`);
+    return json(res, 200, { ok: true, device: r.device });
+  }
+  if (req.method === 'GET' && url.pathname === '/api/auth/me') {
+    return json(res, 200, { paired: !!req.device, local: req.device === LOCAL_DEVICE, device: req.device && req.device !== LOCAL_DEVICE ? auth.view(req.device) : null });
+  }
+  // tudo o resto da API exige um ecrã emparelhado (os ganchos têm o token próprio no caminho)
+  if (url.pathname.startsWith('/api/') && !url.pathname.startsWith('/api/hook/') && url.pathname !== '/api/health' && !req.device) {
+    return json(res, 401, { error: 'ecrã não emparelhado', pair: true });
+  }
 
   // Estado do serviço (Docker HEALTHCHECK, monitorização)
   if (req.method === 'GET' && url.pathname === '/api/health') {
@@ -401,6 +471,23 @@ async function handle(req, res) {
   }
 
   // API: Estado completo
+  // histórico de atividade de um aparelho da SmartThings (leitura; em cache 20 s)
+  const hm = req.method === 'GET' && url.pathname.match(/^\/api\/device\/([a-z0-9_]+)\/history$/);
+  if (hm) {
+    const key = hm[1];
+    const dev = store.devices[key];
+    const stId = dev && [...stLinks()].find(([, k]) => k === key)?.[0];
+    if (!stId) return json(res, 404, { error: 'sem histórico', detail: 'este aparelho não está na SmartThings' });
+    const c = historyCache.get(key);
+    if (c && Date.now() - c.t < 20000) return json(res, 200, { items: c.items });
+    try {
+      // vários ecrãs a pedir o mesmo aparelho partilham um só pedido à SmartThings
+      if (!historyInflight.has(key)) historyInflight.set(key, stweb.history(stId, 40).finally(() => historyInflight.delete(key)));
+      const items = await historyInflight.get(key);
+      historyCache.set(key, { t: Date.now(), items });
+      return json(res, 200, { items });
+    } catch (err) { return json(res, 502, { error: 'histórico indisponível', detail: String(err.message || err) }); }
+  }
   if (req.method === 'GET' && url.pathname === '/api/state') {
     refreshLinks();
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -409,6 +496,7 @@ async function handle(req, res) {
 
   // API: Stream SSE em tempo real para o tablet
   if (req.method === 'GET' && url.pathname === '/api/events') {
+    if (sseClients.size >= SSE_MAX) return json(res, 503, { error: 'ligações a mais', detail: 'fecha outro ecrã e tenta de novo' });
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
@@ -427,6 +515,7 @@ async function handle(req, res) {
     const id = decodeURIComponent(cmdRoute[1]);
     const dev = store.devices[id];
     if (!dev) return json(res, 404, { error: 'Dispositivo não encontrado' });
+    if (needsSecure(dev) && !req.device.secure) return json(res, 403, { error: 'Sem permissão', detail: 'este ecrã não pode abrir portas nem portões (ativa-o no /admin)' });
     refreshLinks();
     const stId = [...stLinks()].find(([, k]) => k === id)?.[0];
     if (dev.link !== 'smartthings' || !stId) return json(res, 409, { error: 'Sem controlo', detail: `${dev.name}: estes controlos vêm da SmartThings` });
@@ -454,6 +543,7 @@ async function handle(req, res) {
       res.writeHead(404, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: 'Dispositivo não encontrado' }));
     }
+    if (needsSecure(dev) && !req.device.secure) return json(res, 403, { error: 'Sem permissão', detail: 'este ecrã não pode abrir portas nem portões (ativa-o no /admin)' });
     if (dev.planned || dev.offline || (READONLY_TYPES.includes(dev.type) && dev.type !== 'laundry')) {
       res.writeHead(409, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: 'Dispositivo sem controlo (planeado, offline ou só leitura)' }));
@@ -485,6 +575,25 @@ async function handle(req, res) {
     broadcastState();
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ id, device: dev }));
+  }
+
+  // API: posição de um aparelho no 3D { key, floor, x, y, z } ou { key, clear: true } (como o mapa da SmartThings)
+  if (req.method === 'POST' && url.pathname === '/api/pin') {
+    const send = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+    const b = await readJsonBody(req);
+    if (!store.devices[b?.key]) return send(404, { error: 'aparelho desconhecido' });
+    local.pins = local.pins || {};
+    if (b.clear) delete local.pins[b.key];
+    else {
+      const n = ['x', 'y', 'z'].map(c => Number(b[c]));
+      if (!['1', '2', '3'].includes(String(b.floor)) || n.some(v => !Number.isFinite(v) || Math.abs(v) > 60)) return send(400, { error: 'posição inválida' });
+      local.pins[b.key] = { floor: String(b.floor), x: +n[0].toFixed(2), y: +n[1].toFixed(2), z: +n[2].toFixed(2) };
+    }
+    saveLocal();
+    refreshLinks();
+    broadcastState();
+    logEvent('admin', `${b.clear ? 'pino removido' : 'pino posto'}: ${b.key}`);
+    return send(200, { ok: true });
   }
 
   // API: cenas — corre a cena com o mesmo nome na SmartThings (Em casa, Cinema Suite, Sala)
@@ -550,7 +659,7 @@ async function handle(req, res) {
   if (req.method === 'POST' && url.pathname === '/api/settings') {
     const next = { ...store.settings, ...cleanSettings(await readJsonBody(req)) };
     try {
-      fs.writeFileSync(SETTINGS_PATH, JSON.stringify(next, null, 2) + '\n');
+      writeJsonAtomic(SETTINGS_PATH, next);
     } catch (err) {
       console.error('[Definições] não foi possível guardar:', err.message);
       res.writeHead(500, { 'Content-Type': 'application/json' });
@@ -564,7 +673,7 @@ async function handle(req, res) {
 
   // Ficheiros estáticos (public/)
   let filePath = path.join(PUBLIC_DIR, page);
-  if (!filePath.startsWith(PUBLIC_DIR)) {
+  if (filePath !== PUBLIC_DIR && !filePath.startsWith(PUBLIC_DIR + path.sep)) {
     res.writeHead(403);
     return res.end('Forbidden');
   }
@@ -601,7 +710,7 @@ async function handleAdmin(req, res, url) {
     if (route === 'status') {
       return json(res, 200, {
         ha: ha.getStatus(),
-        pinRequired: !!process.env.ADMIN_PIN,
+        pinRequired: true,
         uptimeS: Math.round((Date.now() - startedAt) / 1000),
         node: process.version,
         clients: sseClients.size,
@@ -610,6 +719,7 @@ async function handleAdmin(req, res, url) {
         imported: Object.keys(local.imported).length
       });
     }
+    if (route === 'pairing') return json(res, 200, { devices: auth.list(), pinFromEnv: auth.pinFromEnv, you: req.device === LOCAL_DEVICE ? 'local' : req.device?.id });
     if (route === 'config') {
       const { hookToken, ...pub } = local;        // o token dos ganchos só sai por /hooks
       return json(res, 200, { local: pub, baseKeys: [...BASE_KEYS], types: TYPES, floors: FLOORS });
@@ -638,6 +748,8 @@ async function handleAdmin(req, res, url) {
   if (req.method !== 'POST') return json(res, 405, { error: 'método não suportado' });
   if (!pinOk(req)) return json(res, 401, { error: 'PIN errado' });
   const body = await readJsonBody(req);
+  if (route === 'revoke') { const okR = auth.revoke(String(body.id)); logEvent('admin', `ecrã revogado: ${body.id}`); return json(res, okR ? 200 : 404, { ok: okR, devices: auth.list() }); }
+  if (route === 'secure') { const okS = auth.setSecure(String(body.id), !!body.secure); logEvent('admin', `ecrã ${body.id}: abrir portas ${body.secure ? 'permitido' : 'recusado'}`); return json(res, okS ? 200 : 404, { ok: okS, devices: auth.list() }); }
   const key = String(body.key || '');
   const ok = () => {
     try { saveLocal(); } catch (err) { return json(res, 500, { error: `não foi possível guardar: ${err.message}` }); }
@@ -738,6 +850,10 @@ async function handleAdmin(req, res, url) {
 server.keepAliveTimeout = 65000;
 server.headersTimeout = 66000;
 
+// cópia diária da configuração: ao arrancar e de 6 em 6 horas (só cria se ainda não houver a do dia)
+backupConfig(CONFIG_DIR, { log: m => logEvent('backup', m) });
+setInterval(() => backupConfig(CONFIG_DIR, { log: m => logEvent('backup', m) }), 6 * 3600e3).unref();
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Domus 3D Dashboard ativo em http://0.0.0.0:${PORT}`);
+  console.log(`[auth] PIN de emparelhamento: ${auth.pin}${auth.pinFromEnv ? ' (ADMIN_PIN do .env)' : ' (gerado; guardado em config/auth.json)'} — usa-o em cada tablet/telemóvel novo`);
 });

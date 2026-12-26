@@ -66,14 +66,13 @@ test('JSON estragado ou enorme não deita o servidor abaixo', async () => {
   assert.ok((await fetch(`${B}/api/health`)).ok);
 });
 
-test('ganchos: token errado dá 403; certo grava o estado e liga o aparelho', async () => {
+test('ganchos: token errado dá 403; certo grava o estado mas não faz aparecer o aparelho', async () => {
   assert.equal((await fetch(`${B}/api/hook/errado/maquina_roupa/washing`)).status, 403);
   const { hookToken } = JSON.parse(fs.readFileSync(path.join(cfg, 'local.json'), 'utf8'));
   assert.equal((await fetch(`${B}/api/hook/${hookToken}/maquina_roupa/washing`)).status, 200);
   const d = (await (await fetch(`${B}/api/state`)).json()).devices.maquina_roupa;
-  assert.equal(d.link, 'gancho');
-  assert.equal(d.planned, false);
-  assert.equal(d.phase, 'washing');
+  assert.equal(d.link, null);      // só o que está no HA ou na SmartThings aparece
+  assert.equal(d.planned, true);
 });
 
 test('o token dos ganchos nunca sai no estado nem na configuração', async () => {
@@ -87,4 +86,19 @@ test('cena sem SmartThings responde com erro claro', async () => {
   const r = await post('/api/scene/sala', {});
   assert.equal(r.status, 404);
   assert.match((await r.json()).detail, /SmartThings/);
+});
+
+test('pinos: guarda a posição no 3D, rejeita valores maus e repõe', async () => {
+  let r = await post('/api/pin', { key: 'tv_sala', floor: '2', x: -3.2, y: 1.4, z: 0.5 });
+  assert.equal(r.status, 200);
+  let s = await (await fetch(`${B}/api/state`)).json();
+  assert.deepEqual(s.devices.tv_sala.pin, { floor: '2', x: -3.2, y: 1.4, z: 0.5 });
+  assert.equal(s.devices.tv_sala.floor, '2');
+  assert.equal((await post('/api/pin', { key: 'tv_sala', floor: '9', x: 0, y: 0, z: 0 })).status, 400);
+  assert.equal((await post('/api/pin', { key: 'tv_sala', floor: '2', x: 999, y: 0, z: 0 })).status, 400);
+  assert.equal((await post('/api/pin', { key: 'nao_existe', floor: '2', x: 0, y: 0, z: 0 })).status, 404);
+  r = await post('/api/pin', { key: 'tv_sala', clear: true });
+  assert.equal(r.status, 200);
+  s = await (await fetch(`${B}/api/state`)).json();
+  assert.equal(s.devices.tv_sala.pin, null);
 });

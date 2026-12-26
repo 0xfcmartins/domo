@@ -23,8 +23,8 @@
   --line-2: rgba(255, 255, 255, 0.22);
 
   --ink: #f7f5f2;
-  --muted: rgba(247, 245, 242, 0.62);
-  --faint: rgba(247, 245, 242, 0.38);
+  --muted: rgba(247, 245, 242, 0.74);
+  --faint: rgba(247, 245, 242, 0.62);
 
   --lime: #bfe59a;
   --lime-2: #98cf68;
@@ -1791,4 +1791,130 @@ body.low-power .dev-sheet { background: rgba(52, 48, 44, 0.97); }
 .dev-sheet.busy .ds-ctl { opacity: 0.6; pointer-events: none; }
 .ds-note { font-size: 0.72rem; color: var(--amber); margin: 4px 0 8px; }
 .ds-disabled { opacity: 0.45; pointer-events: none; }
+.ds-hist { margin-top: 6px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, 0.06); }
+.ds-hist-h { font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+.ds-hist-day { font-size: 0.68rem; color: var(--muted); margin: 8px 0 2px; }
+.ds-hist-row { display: flex; justify-content: space-between; gap: 10px; font-size: 0.8rem; padding: 4px 0; }
+.ds-hist-row time { color: var(--muted); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.ds-hist-empty { font-size: 0.76rem; color: var(--muted); margin: 4px 0 0; }
+.ds-hist-more { margin-top: 6px; background: none; border: 0; color: var(--lime-2); font: inherit; font-size: 0.74rem; padding: 6px 0; cursor: pointer; }
 .toast { z-index: 95; }   /* avisos por cima da ficha do aparelho */
+
+/* modo posicionar aparelhos no 3D (?posicionar) */
+#pin-edit { position: fixed; left: 50%; top: 84px; transform: translateX(-50%); z-index: 70; width: min(92vw, 420px); padding: 12px 14px; border-radius: 18px; background: rgba(34, 30, 26, 0.92); border: 1px solid var(--line); backdrop-filter: blur(14px); display: grid; gap: 8px; }
+#pin-edit b { font-size: 0.95rem; }
+#pin-edit p, #pin-edit small { margin: 0; font-size: 0.74rem; color: var(--muted); }
+#pin-edit select { width: 100%; padding: 10px; border-radius: 12px; background: var(--glass-2); color: #f7f5f2; border: 1px solid var(--line); font: inherit; }
+.pin-row { display: flex; gap: 8px; }
+.pin-row button { flex: 1; padding: 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--glass-2); color: #f7f5f2; font: inherit; }
+
+/* emparelhar este ecrã (PIN da casa) */
+#pair-overlay { position: fixed; inset: 0; z-index: 300; display: grid; place-items: center; background: rgba(20, 17, 14, 0.9); backdrop-filter: blur(10px); }
+.pair-box { width: min(92vw, 380px); display: grid; gap: 12px; padding: 22px; border-radius: 22px; background: rgba(48, 42, 36, 0.96); border: 1px solid var(--line); color: #f7f5f2; }
+.pair-box h2 { margin: 0; font-size: 1.2rem; }
+.pair-box p { margin: 0; font-size: 0.9rem; color: var(--muted); }
+.pair-box input, .pair-box select { padding: 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--glass-2); color: #f7f5f2; font: inherit; font-size: 16px; }
+.pair-box button { padding: 14px; border-radius: 14px; border: 0; background: var(--lime); color: #23261f; font: inherit; font-weight: 600; font-size: 1rem; }
+.pair-box button:disabled { opacity: 0.6; }
+.pair-err { color: #f1c87a; min-height: 1.1em; }
+
+
+/* ---- fase 2: legibilidade, estados vazios, cenas ---- */
+.scene-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 1rem; }
+.dev-empty { grid-column: 1 / -1; display: grid; justify-items: center; gap: 6px; text-align: center; padding: 22px 14px; color: var(--muted); border: 1px dashed var(--line); border-radius: var(--r-lg); }
+.dev-empty svg { width: 28px; height: 28px; opacity: 0.7; }
+.dev-empty b { color: var(--ink); font-weight: 600; font-size: 0.95rem; }
+.dev-empty span { font-size: 0.82rem; max-width: 30ch; }
+body.no-climate .comfort-card { display: none; }
+html.tablet .dev-meta, html.tablet .quick-meta, html.tablet .ds-chip, html.tablet .ds-title small, html.tablet .ds-hist-row, html.tablet .ds-hist-day, html.tablet .ds-ctl-head, html.tablet .ds-hist-more { font-size: 0.86rem; }
+html.tablet .tag-text span { font-size: 0.82rem; }
+.ds-close { width: 44px; height: 44px; font-size: 1rem; }
+.scene.ran { border-color: rgba(191, 229, 154, 0.55); }
+html.tablet body.no-ac .zone-card { display: none; }          /* sem AC ligado não há comando fantasma de 22,5 °C */
+.scene { padding: 8px 34px 8px 48px; }
+.scene-name { font-size: 0.94rem; }
+
+/* =====================================================================
+   Fase 3 · Telemóvel (iPhone, Samsung Flip 5): 3D em cima, painel arrastável por baixo
+   ===================================================================== */
+html.phone body { overscroll-behavior: none; }
+html.phone { --edge: 10px; --top-h: 46px; }
+html.phone .topbar { top: calc(var(--edge) + env(safe-area-inset-top)); left: calc(var(--edge) + env(safe-area-inset-left)); right: calc(var(--edge) + env(safe-area-inset-right)); gap: 6px; }
+html.phone .brand, html.phone .eco-pill, html.phone .wx-pill, html.phone #pets-open, html.phone #settings-open, html.phone .clock .muted { display: none; }
+html.phone .seg { flex: 1; display: flex; }
+html.phone .floor-btn { flex: 1; min-height: 44px; padding: 0 6px; font-size: 0.9rem; }
+html.phone .topbar-right { margin-left: 0; gap: 6px; }
+html.phone .clock { padding: 0 10px; font-size: 0.9rem; }
+html.phone .left-col, html.phone .greeting, html.phone .energy-card, html.phone .comfort-card, html.phone #labels .pet-tag { display: none; }
+html.phone #labels { font-size: 0.78rem; }
+
+/* painel arrastável */
+#phone-sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: flex; flex-direction: column; border-radius: 24px 24px 0 0; background: rgba(46, 42, 38, 0.82); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); border-top: 1px solid var(--line-2); box-shadow: 0 -10px 34px rgba(0, 0, 0, 0.35); padding-bottom: env(safe-area-inset-bottom); touch-action: none; }
+.ps-handle { height: 44px; width: 100%; display: grid; place-items: center; touch-action: none; }
+.ps-handle i { width: 44px; height: 5px; border-radius: 3px; background: var(--line-2); }
+.ps-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; display: flex; flex-direction: column; gap: 12px; padding: 0 12px 16px; scrollbar-width: none; }
+.ps-body::-webkit-scrollbar { display: none; }
+html.phone .ps-body > * { position: static; width: auto; height: auto; left: auto; right: auto; top: auto; bottom: auto; flex-shrink: 0; margin: 0; opacity: 1; transform: none; }
+html.phone .ps-body .bottom-row { order: 1; padding: 0; background: none; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+html.phone .ps-body .quick-card { order: 2; }
+html.phone .ps-body .right-col { order: 3; overflow: visible; padding: 0; gap: 10px; background: none; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+html.phone .scenes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+html.phone .scene { min-height: 52px; padding: 8px 8px 8px 44px; }
+html.phone .scene-go { display: none; }
+html.phone .scene-name { font-size: 0.88rem; }
+html.phone .quick-grid { grid-template-columns: repeat(4, 1fr); }
+html.phone .dev-grid { grid-template-columns: repeat(2, 1fr); }
+html.phone .dev-tile { min-height: 96px; }
+html.phone .dev-tile [role="button"] { min-height: 44px; }
+
+/* sem o que não faz sentido no telemóvel */
+html.phone #energy-open, html.phone #energy-view, html.phone #pets-view, html.phone #settings-panel, html.phone .ds-ctl-laundry { display: none !important; }
+
+/* ficha do aparelho: folha de baixo para cima, ocupa a largura */
+html.phone .dev-sheet { left: 0 !important; right: 0; top: auto !important; bottom: 0; width: auto; max-height: 72vh; border-radius: 24px 24px 0 0; transform: none !important; z-index: 60; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+html.phone .ds-close { width: 44px; height: 44px; }
+
+/* campos a 16px: o iOS não faz zoom ao tocar */
+html.phone input, html.phone select, html.phone textarea { font-size: 16px; }
+
+/* Flip dobrado (ecrã de capa ~260 px): só cenas, porta/portão e luzes, sem 3D */
+html.phone-mini #canvas-container, html.phone-mini canvas, html.phone-mini #labels, html.phone-mini .topbar .seg { display: none; }
+html.phone-mini #phone-sheet { top: 0; height: auto !important; border-radius: 0; }
+html.phone-mini .ps-handle { display: none; }
+html.phone-mini .ps-body .right-col, html.phone-mini .ps-body .quick-card .card-head { display: none; }
+html.phone-mini .scenes { grid-template-columns: 1fr; }
+html.phone-mini .quick-grid { grid-template-columns: repeat(2, 1fr); }
+html.phone .tag { height: 30px; gap: 6px; padding: 0 9px 0 3px; font-size: 0.7rem; }
+html.phone .tag-ic { transform: scale(0.82); }
+html.phone .tag-text span:nth-child(2) { display: none; }          /* só o nome; o estado vê-se no cartão */
+html.phone .scene { flex-direction: column; justify-content: center; align-items: center; padding: 8px 4px; gap: 4px; text-align: center; }
+html.phone .scene-ic { position: static; transform: none; width: 28px; height: 28px; }
+html.phone .scene-name { font-size: 0.78rem; white-space: normal; line-height: 1.15; overflow: visible; text-overflow: clip; }
+
+
+/* ---- ronda UX: contraste, offline discreto, tamanhos mínimos, cenas ---- */
+.dev-tile.offline .dev-meta, .quick.offline .quick-meta { color: var(--muted); }
+.dev-name { font-size: 0.98rem; }
+.dev-meta { font-size: 0.86rem; }
+html.tablet .dev-meta, html.tablet .quick-meta { font-size: 0.9rem; }
+.chip-row .chip:has(span:only-child[id]) { }
+.scene-go { display: none; }
+.scene { padding-right: 12px; min-height: 56px; }
+.scene.ran::after { content: 'feito'; position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: 0.78rem; color: var(--lime); }
+.tag::after { content: ''; position: absolute; inset: -8px; }          /* área de toque maior sem mudar o desenho */
+#conn-status:not(.offline) { display: none; }          /* o ícone de rede só aparece quando há falha */
+.chip-row[hidden] { display: none; }
+
+/* ---- telemóvel: correções da avaliação ---- */
+html.phone .dev-tile button:not(.ctl-toggle):not(.toggle) { min-height: 44px; }
+html.phone .ctl-toggle { height: 24px; min-height: 0; position: relative; }
+html.phone .ctl-toggle::before { content: ''; position: absolute; inset: -10px -6px; }
+html.phone .dev-name { overflow-wrap: anywhere; }
+html.phone .clock { display: none; }
+html.phone .seg { display: grid; grid-template-columns: repeat(4, 1fr); }
+html.phone .quick-card:has(.quick-grid:empty) { display: none; }
+html.phone .dev-sheet { max-height: 72dvh; }
+html.phone .ds-ctl input[type=range] { height: 44px; }
+html.phone-mini .scene-ic { display: none; }
+html.phone-mini .scene { min-height: 64px; }
+html.phone-mini .scene-name { font-size: 1rem; }

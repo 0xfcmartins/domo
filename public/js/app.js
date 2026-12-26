@@ -1,3 +1,6 @@
+import './auth.js';
+// Escapa texto vindo do servidor, da SmartThings ou do HA antes de o pôr em innerHTML
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -33,6 +36,8 @@ var DEMO = qs.get('demo') === '1';
 var ENERGY_SIM = DEMO || qs.get('sim') === '1';
 // Tablet de parede (/): só controlo rápido. Operador no PC local (/operador): energia, animais, definições.
 const OPERATOR = document.documentElement.classList.contains('op');
+const PHONE = document.documentElement.classList.contains('phone');          // telemóvel: layout vertical, 3D leve
+const MINI = document.documentElement.classList.contains('phone-mini');      // Flip dobrado (ecrã de capa): sem 3D
 const isTouch = window.matchMedia('(pointer: coarse)').matches;
 // a qualidade do tablet é escolhida no operador (tabletQuality); a do PC fica só no PC (quality)
 const storedQuality = (() => { try { return JSON.parse(localStorage.getItem('domo.settings') || '{}')[OPERATOR ? 'quality' : 'tabletQuality']; } catch { return null; } })();
@@ -136,7 +141,7 @@ controls.addEventListener('end', () => { controlsActive = false; });
 // Render a pedido: o tablet só desenha quando algo muda (poupa bateria/CPU e evita aquecer)
 let renderFrames = 2;
 let shadowsDirty = true;
-function requestRender(frames = 2) { renderFrames = Math.max(renderFrames, frames); }
+function requestRender(frames = 2) { if (MINI) return; renderFrames = Math.max(renderFrames, frames); }
 function invalidateShadows() { shadowsDirty = true; requestRender(); }
 controls.addEventListener('change', () => requestRender());
 window.addEventListener('resize', () => requestRender());
@@ -161,6 +166,10 @@ function computeFreeRect() {
   const right = box('.right-col');
   const bottom = box('.bottom-row');
   if (document.body.classList.contains('ambient')) return { l: 0, t: h * 0.04, r: w, b: h * 0.78 };
+  if (PHONE) {                                              // telemóvel: o 3D fica entre a barra de cima e o painel arrastável
+    const ps = document.getElementById('phone-sheet');       // position: fixed → offsetParent é null, por isso não passa por box()
+    return { l: 0, t: top ? top.bottom : 0, r: w, b: ps ? ps.getBoundingClientRect().top + 14 : h };
+  }
   const r = { l: 0, t: top ? top.bottom : 0, r: w, b: bottom ? bottom.top + 30 : h };
   if (!isPortrait()) {
     if (left) r.l = left.right;
@@ -184,6 +193,50 @@ function updateFraming() {
   camera.aspect = w / h;
   camera.setViewOffset(w, h, w / 2 - cx, h / 2 - cy, w, h);
   camera.updateProjectionMatrix();
+}
+
+// Telemóvel: o 3D ocupa o ecrã e as cenas, o acesso rápido e os aparelhos do piso vão para um painel
+// arrastável por baixo (3 alturas: só cenas, meio, cheio). Os mesmos cartões e controlos do tablet.
+function initPhoneSheet() {
+  if (!PHONE) return;
+  const sheet = document.createElement('div');
+  sheet.id = 'phone-sheet';
+  const handle = document.createElement('button');
+  handle.className = 'ps-handle';
+  handle.setAttribute('aria-label', 'Painel de controlo');
+  handle.innerHTML = '<i></i>';
+  const body = document.createElement('div');
+  body.className = 'ps-body';
+  ['.bottom-row', '.quick-card', '.right-col'].forEach(sel => { const n = document.querySelector(sel); if (n) body.append(n); });
+  sheet.append(handle, body);
+  document.body.append(sheet);
+  const stops = () => [Math.round(window.innerHeight * 0.17), Math.round(window.innerHeight * 0.58), Math.round(window.innerHeight * 0.86)];
+  let h = stops()[1];
+  let startY = 0, startH = 0, drag = false, moved = false;
+  const apply = (v, anim) => { h = v; sheet.style.transition = anim ? 'height 0.25s ease' : 'none'; sheet.style.height = `${v}px`; };
+  apply(h, false);
+  const reframe = () => { updateFraming(); requestRender(); };
+  handle.addEventListener('pointerdown', e => { drag = true; moved = false; startY = e.clientY; startH = h; handle.setPointerCapture(e.pointerId); });
+  handle.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const dy = startY - e.clientY;
+    if (Math.abs(dy) > 4) moved = true;
+    const s = stops();
+    apply(Math.min(s[2], Math.max(s[0], startH + dy)), false);
+    reframe();
+  });
+  const end = () => {
+    if (!drag) return;
+    drag = false;
+    const s = stops();
+    const t = moved ? s.reduce((a, b) => (Math.abs(b - h) < Math.abs(a - h) ? b : a)) : (h < s[1] - 10 ? s[1] : h < s[2] - 10 ? s[2] : s[0]);   // toque: sobe um nível (e volta a baixo)
+    apply(t, true);
+    setTimeout(reframe, 280);
+  };
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+  window.addEventListener('resize', () => { const s = stops(); apply(s.reduce((a, b) => (Math.abs(b - h) < Math.abs(a - h) ? b : a)), false); reframe(); });
+  setTimeout(reframe, 50);
 }
 
 // Curvas de animação (cubic-bezier como no CSS), resolvidas por bisseção: estáveis em qualquer curva
@@ -289,7 +342,7 @@ function focusDevice(key) {
   const D = goToFloor(devFloor);
   scene.updateMatrixWorld(true);
   const p = new THREE.Vector3();
-  obj.mesh.getWorldPosition(p);
+  (obj.pin || obj.mesh).getWorldPosition(p);
   // posição final: o piso (ou a cobertura) pode estar a animar, a abertura também o desvia e roda
   const fg = floorGroups[Number(dev.floor)];
   if (fg && devFloor !== 'all') { fg.worldToLocal(p); p.y += floorFinalY(Number(dev.floor)); }
@@ -323,7 +376,7 @@ async function syncBackend() {
 
     const ev = new EventSource('/api/events');
     // o EventSource volta a ligar sozinho; até lá o tablet mostra que está sem servidor e não envia comandos
-    ev.onerror = () => { if (backendOnline) { backendOnline = false; updateAll(); } };
+    ev.onerror = () => { window.domoAuthCheck?.(); if (backendOnline) { backendOnline = false; updateAll(); } };
     ev.onopen = () => { if (!backendOnline) { backendOnline = true; updateAll(); } };
     ev.onmessage = (msg) => {
       backendOnline = true;
@@ -345,9 +398,13 @@ async function syncBackend() {
 const READONLY = new Set(['camera', 'hub', 'solar', 'laundry']);
 
 // O que chega do servidor: os planeados ficam só no /admin; teste "só SmartThings" deixa só esses
+const APPLIANCE_TYPES = new Set(['ac', 'tv', 'vacuum', 'laundry', 'charger', 'heater', 'hub', 'solar']);
+var hiddenAppliances = new Set();                 // aparelhos sem ligação: também saem do modelo 3D
 function onlyFromSmartThings(st) {
   if (!st?.devices) return;
-  st.devices = Object.fromEntries(Object.entries(st.devices).filter(([, d]) => !d.planned && (!settings?.stOnly || d.link === 'smartthings')));
+  hiddenAppliances = new Set(Object.entries(st.devices).filter(([, d]) => d.planned && APPLIANCE_TYPES.has(d.type)).map(([k]) => k));
+  st.allDevices = st.devices;                       // todos (inclui planeados e escondidos): o modo posicionar usa-os
+  st.devices = Object.fromEntries(Object.entries(st.devices).filter(([, d]) => !d.planned && d.onTablet !== false && (!settings?.stOnly || d.link === 'smartthings')));
 }
 
 // Máquina da roupa: fica na app SmartThings (onde está a IA); o dashboard mostra a fase (rotinas da app
@@ -364,7 +421,10 @@ function laundryText(d) {
   const p = d.phase || (d.state ? 'running' : 'idle');
   const at = d.phaseSince ? hhmm(d.phaseSince) : '';
   if (p === 'done') return `${LAUNDRY_TXT.done}${at ? ` · ${at}` : ''}`;
-  if (p === 'idle') return LAUNDRY_TXT.idle;
+  if (p === 'idle') {
+    if (d.remote === false) return 'Parada · prepara na máquina para arrancar daqui';
+    return d.prepMin ? `Pronta a arrancar · ${Math.floor(d.prepMin / 60)} h ${String(d.prepMin % 60).padStart(2, '0')} min` : 'Pronta a arrancar';
+  }
   const left = d.endsAt ? Math.round((new Date(d.endsAt) - Date.now()) / 60000) : null;
   if (left != null && left > 0 && (p === 'washing' || p === 'drying' || p === 'running')) return `${LAUNDRY_TXT[p] || LAUNDRY_TXT.running} · falta${left === 1 ? '' : 'm'} ${left} min`;
   return `${LAUNDRY_TXT[p] || LAUNDRY_TXT.running}${at ? ` · desde ${at}` : ''}`;
@@ -387,14 +447,18 @@ function setDeviceState(dev, on) {
 }
 // Muda já no ecrã e confirma com o servidor. Resolve true (aceite), false (sem controlo, recusado ou
 // sem resposta: o ecrã volta atrás) ou 'local' (sem servidor, só demonstração)
+const sending = new Set();                        // aparelhos com um pedido em curso (a TV demora até 40 s a acordar)
 function toggleDevice(key) {
   const dev = state.devices[key];
   if (!canControl(dev)) return Promise.resolve(false);
+  if (sending.has(key)) { toast(`${dev.name}: já enviado, a aguardar o aparelho…`, 'i-wifi'); return Promise.resolve(null); }
   const want = !dev.state;
   if (!backendOnline && !DEMO) return Promise.resolve(false);   // sem servidor não se finge o comando
   setDeviceState(dev, want);
   updateAll();
   if (!backendOnline) return Promise.resolve('local');
+  sending.add(key);
+  const slow = setTimeout(() => { if (sending.has(key)) toast(`${dev.name}: a enviar… pode demorar`, 'i-wifi'); }, 3000);
   return fetch(`/api/device/${key}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -403,6 +467,7 @@ function toggleDevice(key) {
     const cur = state.devices[key];             // o SSE pode ter trocado o objeto entretanto
     if (!ok && cur && cur.state === want) { setDeviceState(cur, !want); updateAll(); }
     if (!ok) toast(`${dev.name}: ${detail || error || 'o comando falhou'}`, 'i-wifi', true);
+    clearTimeout(slow); sending.delete(key);
     return ok;
   });
 }
@@ -466,8 +531,12 @@ const SCENE_DEVICES = {
   cinema_suite: ['estore_suite', 'luz_suite', 'led_painel_tv', 'ac_suite'],
   sala: ['sanca_sala', 'candeeiro_ilha', 'estore_sala']
 };
+var sceneBusy = false;
 window.runScene = async (sceneName) => {
   const name = SCENE_NAMES[sceneName] ?? sceneName;
+  if (sceneBusy) return;
+  sceneBusy = true;
+  setTimeout(() => { sceneBusy = false; }, 2500);                // evita tocar duas vezes sem querer
   sceneFocus(sceneName);
   // a cena corre na SmartThings (a mesma da app); se lá não existir, o tablet liga o que controla
   let st = null;
@@ -897,7 +966,7 @@ function deviceMeta(d) {
 }
 function deviceMetaBase(d) {
   if (!d.link && !DEMO) return 'Sem ligação';
-  if (d.offline) return 'Offline';
+  if (d.offline) return 'Sem ligação';
   switch (d.type) {
     case 'blind': return d.state ? 'Aberto' : 'Fechado';
     case 'charger': return d.state ? `A carregar · ${kw(d.powerW)}` : 'Parado';
@@ -906,7 +975,7 @@ function deviceMetaBase(d) {
     case 'heater': return `${d.tempC == null ? '' : `${d.tempC.toFixed(1).replace('.', ',')} °C · `}${d.state ? 'Ligada' : 'Desligada'}`;
     case 'curtain': return d.state ? 'Aberta' : 'Fechada';
     case 'vacuum': return d.state ? 'A aspirar' : 'Na base';
-    case 'hub': return 'Online';
+    case 'hub': return 'Ligado';
     case 'solar': return `A produzir · ${kw(d.genW ?? 0)}`;
     case 'switch': return d.state ? 'Ligado' : 'Desligado';
     case 'tv': return d.state ? (d.media ? `Ligada · ${d.media}` : 'Ligada') : 'Desligada';
@@ -924,7 +993,7 @@ const CTL_LABEL = {
   lock: d => (d.state ? 'Destrancar' : 'Trancar'),
   charger: d => (d.state ? 'Pausar' : 'Retomar'),
   vacuum: d => (d.state ? 'Para a base' : 'Aspirar'),
-  laundry: d => (d.phase === 'paused' ? 'Retomar' : 'Pausar')
+  laundry: d => (d.phase === 'paused' ? 'Retomar' : ['idle', 'done'].includes(d.phase) ? 'Iniciar' : 'Pausar')
 };
 function setDevice(key, want) {
   const d = state.devices[key];
@@ -941,7 +1010,6 @@ function deviceTile(key, d) {
   let bottom = '';
   if (d.planned) top = '<span class="dev-badge">Planeado</span>';
   else if (!d.link && !DEMO) top = '<span class="dev-badge warn">Sem ligação</span>';
-  else if (d.offline) top = '<span class="dev-badge warn">Offline</span>';
   else if (TOGGLE_TYPES.has(d.type) && ctl) top = '<button class="toggle ctl-toggle" aria-label="Ligar/desligar"></button>';
   else if (d.type === 'camera') bottom = '<button class="ctl-pill" data-act="view"><svg><use href="#i-cam"/></svg>Ver</button>';
   else if (d.type === 'laundry') bottom = `${ctl ? '<button class="ctl-pill" data-act="main"><span class="ctl-txt"></span></button>' : ''}<button class="ctl-pill" data-act="st"><svg><use href="#i-arrow"/></svg>Abrir SmartThings</button>`;
@@ -957,7 +1025,7 @@ function deviceTile(key, d) {
       ${top}
     </div>
     <div>
-      <div class="dev-name">${d.name}</div>
+      <div class="dev-name">${esc(d.name)}</div>
       <div class="dev-meta"></div>
     </div>
     ${bottom ? `<div class="dev-ctl">${bottom}</div>` : ''}
@@ -1047,7 +1115,7 @@ let toastTimer = 0;
 function toast(msg, icon = 'i-check', error = false) {
   const el = document.getElementById('toast');
   el.classList.toggle('err', error);
-  el.innerHTML = `<span class="toast-ic"><svg><use href="#${icon}"/></svg></span><span>${msg}</span>`;
+  el.innerHTML = `<span class="toast-ic"><svg><use href="#${icon}"/></svg></span><span>${esc(msg)}</span>`;
   el.classList.remove('show');
   void el.offsetWidth;                            // reinicia a animação de entrada
   el.classList.add('show');
@@ -1102,7 +1170,7 @@ const QUICK_DONE = {
 };
 function quickMeta(d) {
   if (!d.link && !DEMO) return 'Sem ligação';
-  if (d.offline) return 'Offline';
+  if (d.offline) return 'Sem ligação';
   switch (d.type) {
     case 'lock': return d.state ? 'Trancada' : 'Destrancada';
     case 'blind': return d.state ? 'Aberto' : 'Fechado';
@@ -1141,7 +1209,7 @@ function renderQuick() {
           ${d.hold && canControl(d) ? '<svg class="quick-ring" viewBox="0 0 64 64"><circle cx="32" cy="32" r="29" pathLength="100"/></svg>' : ''}
           <svg class="quick-glyph"><use href="#${d.type === 'lock' ? 'i-lock' : deviceIcon(key, d)}"/></svg>
         </span>
-        <span class="quick-name">${d.short || QUICK_NAME[d.type] || d.name}</span>
+        <span class="quick-name">${esc(d.short || QUICK_NAME[d.type] || d.name)}</span>
         <span class="quick-meta"></span>`;
       // 3 toques retiram-no do acesso rápido; no toque simples espera um instante para não
       // disparar a ação quando a intenção é tocar 3 vezes
@@ -1198,9 +1266,20 @@ function drawEnergyChart() {
 
 let gridSig = '';
 const tileEls = new Map();
+let floorChosen = false;
 function updateAll() {
   if (DEMO) demoApply();
-  if (typeof renderSheet === 'function') renderSheet();                          // o servidor não desfaz o modo de teste
+  if (!floorChosen && backendOnline && Object.keys(state.devices).length) {   // ecrã inicial: não abrir num piso vazio
+    floorChosen = true;
+    const n = { 1: 0, 2: 0, 3: 0 };
+    Object.values(state.devices).forEach(d => { if (!d.planned && n[d.floor] != null) n[d.floor]++; });
+    const best = Object.keys(n).sort((a, b) => n[b] - n[a])[0];
+    if (activeFloor !== 'all' && n[activeFloor] === 0 && n[best] > 0) selectFloor(best, { instant: true });
+  }
+  if (typeof renderSheet === 'function') renderSheet();
+  Object.entries(sceneObjects).forEach(([k, o]) => {     // o que não está na SmartThings nem no HA não se desenha
+    if (o.mesh && !k.startsWith('pet_')) { const v = !hiddenAppliances.has(k); if (o.mesh.visible !== v) { o.mesh.visible = v; invalidateShadows(); } }
+  });                          // o servidor não desfaz o modo de teste
   const c = state.climate;
   document.getElementById('target-temp').textContent = c.targetTemp.toFixed(1);
 
@@ -1262,6 +1341,7 @@ function updateAll() {
   document.getElementById('humidity').textContent = c.humidity == null ? 'sem sensor' : `${c.humidity}% HR`;
   document.getElementById('chip-temp').textContent = tempTxt(c.indoorTemp, ' °C');
   document.getElementById('chip-hum').textContent = c.humidity == null ? '—' : `${c.humidity}%`;
+  document.getElementById('chip-temp').closest('.chip-row').hidden = c.indoorTemp == null && c.humidity == null;   // sem sensores não há chips com traços
   document.querySelectorAll('#climate-modes button').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
 
   // Energia
@@ -1278,12 +1358,13 @@ function updateAll() {
     if (solar) solar.genW = Math.round(energySim.snap.solarW);
     e.simulated = true;
   }
-  if (solar) e.solarKw = (solar.link || energySim) && solar.genW != null && !solar.offline ? solar.genW / 1000 : null;
+  // sem inversor ligado o solar é 0 (ainda não há painéis a medir), não um valor de exemplo
+  e.solarKw = solar && (solar.link || energySim) && solar.genW != null && !solar.offline ? solar.genW / 1000 : 0;
   let loadW = 0;                                     // soma do que os dispositivos medem (sem base inventada)
   devs.forEach(([, d]) => { if (!d.planned && !d.offline) loadW += d.powerW || 0; });
   if (energySim) loadW = Math.round(energySim.snap.loadW);
   const onFloor = ([, d]) => activeFloor === 'all' || d.floor === activeFloor;
-  const real = devs.filter(([, d]) => !d.planned).filter(onFloor);
+  const real = devs.filter(([, d]) => !d.planned).filter(onFloor).sort((a, b) => (a[1].offline ? 1 : 0) - (b[1].offline ? 1 : 0));   // offline vai para o fim
   const planned = [];                                // planeados: só no /admin
   const shown = real.length;
   const onCount = real.filter(([, d]) => d.state && !d.offline && !READONLY.has(d.type)).length;
@@ -1301,6 +1382,12 @@ function updateAll() {
       tileEls.set(key, t);
     };
     real.forEach(add);
+    if (!real.length) {                              // piso sem aparelhos ligados: estado calmo em vez de "0"
+      const e = document.createElement('div');
+      e.className = 'dev-empty';
+      e.innerHTML = `<svg><use href="#i-home"/></svg><b>${activeFloor === 'all' ? 'Ainda sem aparelhos ligados' : 'Nada para controlar neste piso'}</b><span>Os aparelhos aparecem aqui quando forem ligados ao Home Assistant ou à SmartThings.</span>`;
+      grid.appendChild(e);
+    }
     if (planned.length) {
       const h = document.createElement('div');
       h.className = 'grid-sep enter';
@@ -1315,6 +1402,7 @@ function updateAll() {
   renderQuick();
   const anyAC = devs.some(([, d]) => d.type === 'ac' && !d.planned);
   document.body.classList.toggle('no-ac', !anyAC);
+  document.body.classList.toggle('no-climate', !anyAC && state.climate.indoorTemp == null);   // sem sensor nem AC o cartão do clima só tem traços
   document.querySelector('.zone-card').classList.toggle('planned', acPlanned);
   const car = state.devices.wallbox_eqe;
   document.getElementById('car-seg').hidden = !(car?.state && !car.offline);
@@ -1325,6 +1413,8 @@ function updateAll() {
   document.getElementById('load-w').textContent = measured ? `${loadW} W` : '—';
   document.getElementById('solar-kw').textContent = e.solarKw == null ? '—' : kw(e.solarKw * 1000);
   document.getElementById('conn-status').classList.toggle('offline', !backendOnline);
+  applyPins();
+  pinEditUI();
   updateLabelContent();
   requestRender();
 }
@@ -1356,7 +1446,7 @@ function labelLink(L) {
   }
   return L;
 }
-LABELS.forEach(L => {
+function mkLabelEl(L) {
   const el = document.createElement('button');
   el.className = 'tag';
   el.innerHTML = `<span class="tag-ic"><svg><use href="#${L.icon}"/></svg></span><span class="tag-text"></span>`;
@@ -1364,7 +1454,8 @@ LABELS.forEach(L => {
   labelLayer.appendChild(el);
   L.el = el;
   L.textEl = el.querySelector('.tag-text');
-});
+}
+LABELS.forEach(mkLabelEl);
 function updateLabelContent() {
   LABELS.forEach(L => {
     if (L.pet) { L.textEl.innerHTML = L.text(); return; }
@@ -1377,8 +1468,86 @@ function updateLabelContent() {
       return;
     }
     L.textEl.innerHTML = L.text(d);
+    L.empty = /<span>\s*[—-]?\s*<\/span>\s*$/.test(L.textEl.innerHTML);   // 'Sala —': sem valor, não se mostra
     L.el.classList.toggle('on', L.on ? !!L.on(d) : !!d.state && !d.offline);
   });
+}
+// ---------------------------------------------------------------------------
+// Posição dos aparelhos no 3D (como o mapa da SmartThings): cada aparelho pode ter um pino
+// (piso + x/y/z); a câmara, as etiquetas e a ficha usam-no em vez da peça desenhada
+// ---------------------------------------------------------------------------
+const pinObjs = new Map();                          // key -> Mesh invisível presa ao grupo do piso
+function applyPins() {
+  pinObjs.forEach((m, k) => {
+    if (state.devices[k]?.pin || state.allDevices?.[k]?.pin) return;
+    m.removeFromParent(); pinObjs.delete(k);
+    const o = sceneObjects[k];
+    if (o) { if (o.pinOnly) delete sceneObjects[k]; else delete o.pin; }
+  });
+  Object.entries(state.allDevices || state.devices).forEach(([k, d]) => {
+    const p = d.pin; const fg = p && floorGroups[Number(p.floor)];
+    if (!fg) return;
+    let m = pinObjs.get(k);
+    if (!m) { m = new THREE.Mesh(new THREE.SphereGeometry(0.02), new THREE.MeshStandardMaterial({ visible: false })); m.userData.pin = k; pinObjs.set(k, m); }
+    if (m.parent !== fg) fg.add(m);
+    m.position.set(p.x, p.y, p.z);
+    const o = sceneObjects[k];
+    if (!o) sceneObjects[k] = { mesh: m, pinOnly: true };
+    else if (o.pinOnly) o.mesh = m;
+    else o.pin = m;
+  });
+  // etiqueta própria para cada aparelho que tem sítio no 3D (peça desenhada ou pino) e ainda não tem uma
+  Object.entries(state.devices).forEach(([k, d]) => {
+    if (!sceneObjects[k] || !['1', '2', '3'].includes(String(d.pin?.floor ?? d.floor))) return;
+    let L = LABELS.find(x => x.key === k);
+    if (!L) {
+      L = { id: `pin_${k}`, key: k, dyn: true, floors: [], icon: deviceIcon(k, d), dy: 0.45, text: x => `<b>${esc(x.short || x.name)}</b><span>${esc(deviceMeta(x))}</span>` };
+      LABELS.push(L); mkLabelEl(L);
+    }
+    if (L.dyn) L.floors = [String(d.pin?.floor ?? d.floor)];
+  });
+  for (let i = LABELS.length - 1; i >= 0; i--) {     // aparelho que saiu do tablet: sai a etiqueta própria
+    const L = LABELS[i];
+    if (L.dyn && !(state.devices[L.key] && sceneObjects[L.key])) { L.el.remove(); L.line?.remove(); L.dot?.remove(); LABELS.splice(i, 1); }
+  }
+}
+const EDIT_PINS = new URLSearchParams(location.search).has('posicionar');
+var pinEditKey = null;
+function pinEditUI() {
+  if (!EDIT_PINS) return;
+  let el = document.getElementById('pin-edit');
+  if (!el) {
+    el = document.createElement('aside');
+    el.id = 'pin-edit';
+    el.innerHTML = `<b>Posicionar aparelhos</b><p>1. Escolhe um piso (R/C, Piso 2 ou 3). 2. Escolhe o aparelho. 3. Toca no sítio no 3D.</p>
+      <select id="pin-sel"></select><div class="pin-row"><button id="pin-clear">Repor</button><button id="pin-done">Fechar</button></div><small id="pin-msg"></small>`;
+    document.body.appendChild(el);
+    el.querySelector('#pin-sel').addEventListener('change', e => { pinEditKey = e.target.value || null; });
+    el.querySelector('#pin-done').onclick = () => { location.search = ''; };
+    el.querySelector('#pin-clear').onclick = async () => {
+      if (!pinEditKey) return;
+      await fetch('/api/pin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: pinEditKey, clear: true }) });
+      toast('Pino removido', 'i-check');
+    };
+  }
+  const sel = el.querySelector('#pin-sel');
+  const list = Object.entries(state.allDevices || state.devices).sort((a, b) => String(a[1].room).localeCompare(String(b[1].room)) || a[1].name.localeCompare(b[1].name));
+  sel.innerHTML = `<option value="">— escolhe o aparelho —</option>` + list.map(([k, d]) => `<option value="${esc(k)}" ${k === pinEditKey ? 'selected' : ''}>${d.pin ? '📍 ' : ''}${esc(d.name)} · ${esc(d.room || '')}</option>`).join('');
+}
+async function placePin(e) {                       // toque no 3D com o modo posicionar ativo
+  const key = pinEditKey;
+  const fl = Number(activeFloor);
+  const fg = floorGroups[fl];
+  if (!key) return toast('Escolhe primeiro o aparelho', 'i-hand', true);
+  if (!fg) return toast('Escolhe um piso (R/C, Piso 2 ou 3)', 'i-hand', true);
+  pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+  pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+  const hit = raycaster.intersectObjects(fg.children, true).find(h => !h.object.userData.pin && h.object.visible !== false);
+  if (!hit) return toast('Toca numa parte do piso', 'i-hand', true);
+  const p = fg.worldToLocal(hit.point.clone());
+  const r = await fetch('/api/pin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, floor: fl, x: p.x, y: p.y, z: p.z }) });
+  toast(r.ok ? `${(state.allDevices || state.devices)[key]?.name}: pino posto` : 'Não foi possível guardar o pino', r.ok ? 'i-check' : 'i-wifi', !r.ok);
 }
 const _lv = new THREE.Vector3();
 const _lv2 = new THREE.Vector3();
@@ -1387,11 +1556,11 @@ function updateLabelPositions() {
   const h = window.innerHeight;
   sheetAnchor = null;
   LABELS.forEach(L => {
-    let visible = L.floors.includes(activeFloor) && !L.missing;
+    let visible = L.floors.includes(activeFloor) && !L.missing && !L.empty && !(PHONE && L.pet);
     if (visible) {
       if (L.key) {
         const obj = sceneObjects[L.key];
-        if (!obj) { visible = false; } else { obj.mesh.getWorldPosition(_lv); _lv.y += L.pointDy ?? 0; }   // pointDy: dorso dos animais
+        if (!obj) { visible = false; } else { (obj.pin || obj.mesh).getWorldPosition(_lv); _lv.y += L.pointDy ?? 0; }   // pointDy: dorso dos animais
       } else {
         _lv.copy(L.point());
       }
@@ -1463,6 +1632,7 @@ window.addEventListener('pointerup', (e) => {
   if (e.target !== renderer.domElement) return;   // só toques no 3D (nunca através de painéis/etiquetas)
   if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 6) return;
   if (floorAnim) return;   // a meio da transição há pisos meio apagados ou cortados: não ligar o que não se vê
+  if (EDIT_PINS) { placePin(e); return; }
 
   pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
   pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
@@ -1471,7 +1641,7 @@ window.addEventListener('pointerup', (e) => {
   // só os dispositivos do piso escolhido: a base esbatida por baixo vê-se através do chão (o raio
   // não testa lajes nem paredes) e um toque no piso de cima ligaria uma luz do de baixo
   const onView = m => activeFloor === 'all' || [0, Number(activeFloor)].includes(floorOf(m));
-  const visible = interactiveMeshes.filter(m => m.parent && m.parent.visible && onView(m));
+  const visible = interactiveMeshes.filter(m => m.visible && m.parent && m.parent.visible && onView(m));
   const hits = raycaster.intersectObjects(visible);
   if (!(hits.length > 0 && hits[0].object.userData.key)) closeSheet();   // toque no vazio fecha a ficha
   if (hits.length > 0 && hits[0].object.userData.key) {
@@ -1628,7 +1798,7 @@ Object.values(sceneObjects).forEach(o => {
 // pára, desenha-se em alta qualidade (AO + resolução total). No perfil leve é UM frame; no normal
 // a AO entra em ~1/4 s (cerca de 15 frames) para não aparecer de golpe.
 // ---------------------------------------------------------------------------
-const AO_ENABLED = qs.get('ao') !== '0';
+const AO_ENABLED = qs.get('ao') !== '0' && !PHONE;          // sem oclusão ambiente no telemóvel (poupa bateria)
 let composer = null;
 let gtaoPass = null;
 const AO_STRENGTH = 0.9;
@@ -1848,8 +2018,8 @@ function updateAmbientText() {
   const loadW = Object.values(state.devices).reduce((a, d) => a + (d.planned || d.offline ? 0 : d.powerW || 0), 0);
   const solarW = (e.solarKw ?? 0) * 1000;
   document.getElementById('w-en-kwh').textContent = e.todayKwh == null ? '—' : e.todayKwh.toFixed(1);
-  const noSolar = e.solarKw == null;
-  document.getElementById('w-en-solar').textContent = noSolar ? '—' : `${(solarW / 1000).toFixed(2)} kW`;
+  const noSolar = false;
+  document.getElementById('w-en-solar').textContent = `${(solarW / 1000).toFixed(2)} kW`;
   document.getElementById('w-en-load').textContent = loadW ? `${(loadW / 1000).toFixed(2)} kW` : '—';
   const cover = loadW > 0 ? Math.min(100, Math.round(solarW / loadW * 100)) : 0;
   document.getElementById('w-en-bar').style.width = `${cover}%`;
@@ -1862,9 +2032,10 @@ function updateAmbientText() {
   document.getElementById('w-h-ev').textContent = live(D.wallbox_eqe) ? (D.wallbox_eqe.state ? kw(D.wallbox_eqe.powerW || 0) : 'Parado') : '—';
   document.getElementById('w-h-aqs').textContent = live(D.bomba_calor_aqs) && D.bomba_calor_aqs.tempC != null ? `${D.bomba_calor_aqs.tempC.toFixed(1).replace('.', ',')} °C` : '—';
   document.getElementById('w-home-temp').textContent = tempTxt(c.indoorTemp, '°');
+  ['w-h-door', 'w-h-gate', 'w-h-ev', 'w-h-aqs'].forEach(id => { const el = document.getElementById(id); el.parentElement.hidden = el.textContent === '—'; });   // só o que existe
 }
 function enterAmbient() {
-  if (ambient) return;
+  if (ambient || PHONE) return;                     // sem modo ambiente no telemóvel
   closeEnergy();
   closePets();
   ambient = true;
@@ -2313,6 +2484,7 @@ PETS.forEach(p => {
   a.add(m);
   a.rotation.y = Math.random() * Math.PI * 2;
   petAnchors[p.id] = a;
+  if (PHONE) a.visible = false;                      // sem animais no telemóvel
   m.userData.legs.forEach(l => { l.userData.hip = l.position.y; });
   petRt[p.id] = { model: m, route: [], seg: null, pose: 'stand', act: null, actUntil: 0, actSide: 1, run: false, phase: Math.random() * 6 };
   sceneObjects[`pet_${p.id}`] = { mesh: a };
@@ -2577,6 +2749,7 @@ if (DEMO) {
 }
 
 function updatePets(dt, now) {
+  if (PHONE) return false;                          // os animais (simulados) não existem no telemóvel
   let active = false;
   PETS.forEach(p => {
     const rt = petRt[p.id];
@@ -3241,6 +3414,7 @@ applyTimeOfDay = function (hour) {
 
 // Permite abrir diretamente um piso: ?floor=1|2|3|all  e  ?roof=1
 const params = qs;
+initPhoneSheet();
 updateFraming();
 // vista de arranque: ?floor= (depuração), senão a última usada neste aparelho; sem nenhuma, a
 // cobertura guardada nas definições pede a casa completa
@@ -3481,7 +3655,44 @@ function sheetReadings(d) {
   const meta = deviceMetaBase(d).toLowerCase();
   return (d.st?.readings || []).filter(r => !(typeof r.value === 'string' && meta.includes(r.value.toLowerCase())));
 }
-const hasSheet = d => !!d?.st && (sheetReadings(d).length > 0 || d.st.controls?.length > 0);
+const hasSheet = d => !!d?.st;                          // aparelhos da SmartThings: leituras, controlos e histórico
+var sheetHist = {};                                     // key -> { items, at } (histórico de atividade)
+var sheetHistMore = false;
+var sheetHistTimer = null;
+function fetchHist(key, force) {
+  const c = sheetHist[key];
+  if (!force && c && Date.now() - c.at < 15000) return;
+  fetch(`/api/device/${key}/history`).then(r => (r.ok ? r.json() : Promise.reject())).then(j => {
+    sheetHist[key] = { items: j.items || [], at: Date.now() };
+    if (sheetKey === key) paintHist();
+  }).catch(() => { if (!sheetHist[key]) sheetHist[key] = { items: [], at: Date.now(), err: true }; if (sheetKey === key) paintHist(); });
+}
+function histDay(t) {
+  const d = new Date(t), n = new Date();
+  const ymd = x => x.getFullYear() * 10000 + x.getMonth() * 100 + x.getDate();
+  if (ymd(d) === ymd(n)) return 'Hoje';
+  const y = new Date(n); y.setDate(n.getDate() - 1);
+  if (ymd(d) === ymd(y)) return 'Ontem';
+  return d.toLocaleDateString('pt-PT', { day: '2-digit', month: '2-digit' });
+}
+function paintHist() {
+  const el = document.getElementById('ds-hist');
+  if (!el || !sheetKey) return;
+  const c = sheetHist[sheetKey];
+  if (!c) { el.innerHTML = '<div class="ds-hist-h">Atividade</div><p class="ds-hist-empty">A carregar…</p>'; return; }
+  if (!c.items.length) { el.innerHTML = `<div class="ds-hist-h">Atividade</div><p class="ds-hist-empty">${c.err ? 'Histórico indisponível' : 'Sem atividade recente'}</p>`; return; }
+  const items = c.items.slice(0, sheetHistMore ? 30 : 5);
+  let last = '';
+  const rows = items.map(it => {
+    const day = histDay(it.at);
+    const head = day !== last ? `<div class="ds-hist-day">${day}</div>` : '';
+    last = day;
+    return `${head}<div class="ds-hist-row"><span>${esc(it.text)}</span><time>${new Date(it.at).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}</time></div>`;
+  }).join('');
+  const more = c.items.length > 5 ? `<button class="ds-hist-more">${sheetHistMore ? 'Ver menos' : 'Ver mais'}</button>` : '';
+  el.innerHTML = `<div class="ds-hist-h">Atividade</div>${rows}${more}`;
+  el.querySelector('.ds-hist-more')?.addEventListener('click', () => { sheetHistMore = !sheetHistMore; paintHist(); document.getElementById('dev-sheet')._sz = null; placeSheet(); });
+}
 var sheetKey = null;   // var: updateAll pode correr antes de chegar aqui
 var sheetSig = '';
 var sheetDrag = false;                                // enquanto se arrasta um controlo, o SSE não o redesenha
@@ -3492,11 +3703,14 @@ window.addEventListener('resize', () => { document.getElementById('dev-sheet')._
 function openSheet(key) {
   sheetKey = key;
   sheetSig = '';
+  sheetHistMore = false;
+  fetchHist(key);
   document.getElementById('dev-sheet').hidden = false;
   closePets?.();
   renderSheet();
   requestRender();
 }
+window.domoSheet = key => openSheet(key);       // teste/atalho: abre a ficha de um aparelho
 function closeSheet() {
   if (!sheetKey) return;
   sheetKey = null;
@@ -3513,7 +3727,7 @@ function placeSheet() {
   if (!a) {                                         // aparelho sem etiqueta: projeta o próprio objeto
     const o = sceneObjects[sheetKey];
     if (o?.mesh?.parent?.visible) {
-      o.mesh.getWorldPosition(_lv).project(camera);
+      (o.pin || o.mesh).getWorldPosition(_lv).project(camera);
       if (_lv.z < 1 && Math.abs(_lv.x) < 1.05 && Math.abs(_lv.y) < 1.05) a = { x: (_lv.x * 0.5 + 0.5) * window.innerWidth, y: (-_lv.y * 0.5 + 0.5) * window.innerHeight };
     }
   }
@@ -3549,21 +3763,24 @@ function renderSheet() {
   const sig = JSON.stringify([d.st, d.offline, d.state]);
   if (sig === sheetSig || sheetDrag) return;
   sheetSig = sig;
+  clearTimeout(sheetHistTimer);                                   // o estado mudou: o histórico ganha uma linha nova
+  const hk = sheetKey; sheetHistTimer = setTimeout(() => { if (sheetKey === hk) fetchHist(hk, true); }, 2500);
   document.getElementById('ds-ic').setAttribute('href', `#${deviceIcon(sheetKey, d)}`);
   document.getElementById('ds-name').textContent = d.name;
   document.getElementById('ds-sub').textContent = deviceMetaBase(d);
-  const reads = sheetReadings(d).map(r => `<span class="ds-chip">${r.label} <b>${fmtNum(r.value)}${r.unit ? ` ${r.unit}` : ''}</b></span>`).join('');
+  const reads = sheetReadings(d).map(r => `<span class="ds-chip">${esc(r.label)} <b>${esc(fmtNum(r.value))}${r.unit ? ` ${esc(r.unit)}` : ''}</b></span>`).join('');
   const ctl = d.st.controls.map((c, i) => {
     if (c.kind === 'slider') {
-      return `<div class="ds-ctl"><div class="ds-ctl-head"><span>${c.label}</span><b data-out="${i}">${fmtNum(c.value)} ${c.unit}</b></div>
+      return `<div class="ds-ctl"><div class="ds-ctl-head"><span>${esc(c.label)}</span><b data-out="${i}">${esc(fmtNum(c.value))} ${esc(c.unit)}</b></div>
         <input type="range" class="${c.cap === 'colorTemperature' ? 'ct' : ''}" data-i="${i}" min="${c.min}" max="${c.max}" step="${c.step}" value="${c.value}"></div>`;
     }
-    if (c.kind === 'buttons') return `<div class="ds-ctl"><div class="ds-ctl-head"><span>${c.label}</span></div><div class="ds-seg">${c.options.map(([o, l]) => `<button data-i="${i}" data-cmd="${o}">${l}</button>`).join('')}</div></div>`;
-    return `<div class="ds-ctl"><div class="ds-ctl-head"><span>${c.label}</span><b>${c.valueLabel ?? c.value ?? '—'}</b></div><div class="ds-modes">${c.options.map(([o, l]) => `<button data-i="${i}" data-val="${o}" class="${o === c.value ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+    if (c.kind === 'buttons') return `<div class="ds-ctl"><div class="ds-ctl-head"><span>${esc(c.label)}</span></div><div class="ds-seg">${c.options.map(([o, l]) => `<button data-i="${i}" data-cmd="${esc(o)}">${esc(l)}</button>`).join('')}</div></div>`;
+    return `<div class="ds-ctl"><div class="ds-ctl-head"><span>${esc(c.label)}</span><b>${esc(c.valueLabel ?? c.value ?? '—')}</b></div><div class="ds-modes">${c.options.map(([o, l]) => `<button data-i="${i}" data-val="${esc(o)}" class="${o === c.value ? 'on' : ''}">${esc(l)}</button>`).join('')}</div></div>`;
   }).join('');
-  const off = d.offline && d.st.controls.length ? '<p class="ds-note">Offline — os controlos ficam ativos quando voltar a ligar.</p>' : '';
+  const off = d.offline && d.st.controls.length ? '<p class="ds-note">Sem ligação — os controlos ficam ativos quando voltar a ligar.</p>' : '';
   const body = document.getElementById('ds-body');
-  body.innerHTML = `${reads ? `<div class="ds-chips">${reads}</div>` : ''}${off}${ctl ? `<div class="${d.offline ? 'ds-disabled' : ''}">${ctl}</div>` : ''}`;
+  body.innerHTML = `${reads ? `<div class="ds-chips">${reads}</div>` : ''}${off}${ctl ? `<div class="${d.offline ? 'ds-disabled' : ''}">${ctl}</div>` : ''}<div class="ds-hist" id="ds-hist"></div>`;
+  paintHist();
   body.querySelectorAll('input[type=range]').forEach(inp => {
     const c = d.st.controls[inp.dataset.i];
     const out = body.querySelector(`[data-out="${inp.dataset.i}"]`);
