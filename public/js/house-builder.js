@@ -31,6 +31,8 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
 
   const interactiveMeshes = [];
   const sceneObjects = {};
+  const extras = {};                               // detalhes de cada aparelho (ecrã, puxador, globos…)
+  const whole = {};                                // aparelhos já montados num grupo (câmaras, wallbox)
 
   const W = 6.10;   // largura interior
   const L = 13.30;  // profundidade interior
@@ -437,6 +439,7 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
     addCylinder(cam, 0.035, 0.02, 0, 0, 0.09, matBlackGlass).rotation.x = Math.PI / 2;
     group.add(cam);
     anchor(key, body);
+    whole[key] = cam;
   }
 
   // Cortinado em onda (S): plano com dobras sinusoidais, preso a um bordo. A app anima a largura
@@ -498,7 +501,7 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   // Porta de entrada em preto (painel opaco) à esquerda + vidro fixo à direita (fotos da obra)
   const matDoorBlack = new THREE.MeshStandardMaterial({ color: 0x1a1b1d, roughness: 0.45, metalness: 0.3 });
   anchor('porta_entrada', addBox(p1, 1.10, VH, 0.07, -2.50, VH / 2 + 0.02, ZF, matDoorBlack));   // fechadura inteligente
-  addBox(p1, 0.035, 1.10, 0.05, -2.06, 1.05, ZF + 0.07, matSilverMetal);  // puxador vertical inox
+  extras.porta_entrada = [addBox(p1, 0.035, 1.10, 0.05, -2.06, 1.05, ZF + 0.07, matSilverMetal)];  // puxador vertical inox
   // Portão do jardim em preto, painel liso (cheio), na abertura do muro junto ao caminho
   const gateX0 = -W / 2;
   const gateX1 = -1.98;
@@ -565,6 +568,7 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
     wb.add(coil2);
     p1.add(wb);
     anchor('wallbox_eqe', body);
+    whole.wallbox_eqe = wb;
     sceneObjects.wallbox_eqe.led = led;
   }
   // Fox-ESS EP12 (bateria da casa) na garagem, junto ao carregador
@@ -619,7 +623,8 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   anchor('bomba_calor_aqs', addCylinder(p2, 0.28, 1.70, -1.15, 0.97, -6.30, matPillow));   // Ecoforest AQS
   // Petkit Pura Max 2 (caixa de areia automática) + câmara Pet Care
   anchor('petkit', addCylinder(p2, 0.30, 0.60, -2.55, 0.43, -5.65, matWhiteMatte));
-  addCylinder(p2, 0.2, 0.02, -2.55, 0.48, -5.34, matBlackGlass).rotation.x = Math.PI / 2;
+  extras.petkit = [addCylinder(p2, 0.2, 0.02, -2.55, 0.48, -5.34, matBlackGlass)];
+  extras.petkit[0].rotation.x = Math.PI / 2;
   addCamera(p2, 'camara_petcare', -1.15, 1.00, -5.15, -Math.PI / 2);
 
   // Sala (frente): TV na empena, sofá em L cinzento-claro, mesas de centro redondas sobrepostas
@@ -629,7 +634,7 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   const matBronze = new THREE.MeshStandardMaterial({ color: 0x6f665c, roughness: 0.45, metalness: 0.5 });
   // Sala: TV Samsung 85" suspensa na parede (sem painel) + móvel suspenso por baixo
   anchor('tv_sala', addBox(p2, 0.035, 1.09, 1.89, W / 2 - 0.035, 1.38, 4.05, matBlackGlass.clone()));   // TV 85" (1,89 × 1,09 m)
-  addBox(p2, 0.01, 1.05, 1.85, W / 2 - 0.055, 1.38, 4.05, new THREE.MeshStandardMaterial({ color: 0x0a0b0d, roughness: 0.08, metalness: 0.2 }));
+  extras.tv_sala = [addBox(p2, 0.01, 1.05, 1.85, W / 2 - 0.055, 1.38, 4.05, new THREE.MeshStandardMaterial({ color: 0x0a0b0d, roughness: 0.08, metalness: 0.2 }))];
   addBox(p2, 0.40, 0.30, 2.40, W / 2 - 0.21, 0.47, 4.05, matWalnut);                   // móvel suspenso
   // Sofá em L cinzento-claro, tapete e mesas de centro (como antes)
   // tapete creme com manchas verde-sálvia (foto da sala, 12/2026)
@@ -654,34 +659,94 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   [0.3, 2.4, 4.5].forEach(a => addBox(p2, 0.02, 0.32, 0.02, 1.30 + Math.cos(a) * 0.36, 0.28, 4.05 + Math.sin(a) * 0.36, matGold));
   addCylinder(p2, 0.34, 0.03, 1.55, 0.31, 4.55, matWalnut);               // mesa baixa (nogueira)
   [1.0, 3.1, 5.2].forEach(a => addBox(p2, 0.02, 0.18, 0.02, 1.55 + Math.cos(a) * 0.28, 0.21, 4.55 + Math.sin(a) * 0.28, matGold));
-  // Árvore de Natal nevada ao canto junto à varanda (só de dezembro a 6 de janeiro)
-  const today = new Date();
-  if (today.getMonth() === 11 || (today.getMonth() === 0 && today.getDate() <= 6)) {
-    const matTree = new THREE.MeshStandardMaterial({ color: 0x9fb39a, roughness: 0.95 });   // verde polvilhado de branco
-    const matBulb = new THREE.MeshStandardMaterial({ color: 0xfff1c9, emissive: 0xffd98a, emissiveIntensity: 1.6 });
-    const tx = W / 2 - 0.50;
-    const tz = ZF - 0.75;
-    [[0.52, 0.70, 0.55], [0.40, 0.60, 0.95], [0.27, 0.50, 1.30]].forEach(([r, h, y]) => {
-      const c = new THREE.Mesh(new THREE.ConeGeometry(r, h, 14), matTree);
-      c.position.set(tx, 0.13 + y, tz);
-      c.castShadow = c.receiveShadow = true;
-      p2.add(c);
-    });
-    addCylinder(p2, 0.04, 0.25, tx, 0.25, tz, matWalnut);
-    const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.07), matGold);
-    star.position.set(tx, 1.72, tz);
-    p2.add(star);
-    const bulbGeo = new THREE.SphereGeometry(0.018, 6, 4);
-    for (let i = 0; i < 40; i++) {
-      const t = i / 40;
-      const y = 0.45 + t * 1.15;
-      const r = 0.50 * (1 - t) + 0.06;
-      const a = i * 2.4;
-      const b = new THREE.Mesh(bulbGeo, matBulb);
-      b.position.set(tx + Math.cos(a) * r, 0.13 + y, tz + Math.sin(a) * r);
-      p2.add(b);
+  // ---------------------------------------------------------------------------
+  // MODO NATAL: árvore com prendas, luzes no jardim e coroa na porta. Vive em grupos próprios
+  // (bakeRoot) para o app os mostrar/esconder sem reconstruir; a aplicação decide quando (definição).
+  // As lâmpadas são de 4 cores: as do grupo A e as do B acendem alternadamente (ver natal.twinkle).
+  // ---------------------------------------------------------------------------
+  const natalP1 = new THREE.Group();
+  const natalP2 = new THREE.Group();
+  [natalP1, natalP2].forEach(g => { g.userData.bakeRoot = true; g.visible = false; });
+  p1.add(natalP1);
+  p2.add(natalP2);
+  const bulbDefs = [[0xff4a3d, 'A'], [0xffd27a, 'B'], [0x4da3ff, 'A'], [0x6bff8a, 'B']];
+  const bulbMats = bulbDefs.map(([hex, set]) => ({ hex, set, mat: new THREE.MeshBasicMaterial({ color: hex, toneMapped: false }) }));
+  const bulbGeo = r => new THREE.SphereGeometry(r, 6, 4);
+  let bulbN = 0;
+  function addBulb(group, r, x, y, z) {
+    const m = new THREE.Mesh(bulbGeo(r), bulbMats[bulbN++ % bulbMats.length].mat);
+    m.position.set(x, y, z);
+    group.add(m);
+  }
+  // fio de luzes pendurado entre dois pontos (catenária simples: parábola)
+  function lightString(group, [x0, y0, z0], [x1, y1, z1], sag, spacing = 0.3, r = 0.05) {
+    const n = Math.max(2, Math.round(Math.hypot(x1 - x0, z1 - z0) / spacing));
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      addBulb(group, r, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t - sag * 4 * t * (1 - t), z0 + (z1 - z0) * t);
     }
   }
+  {
+    // árvore nevada ao canto junto à varanda
+    const matTree = new THREE.MeshStandardMaterial({ color: 0x9fb39a, roughness: 0.95 });   // verde polvilhado de branco
+    // maior e afastada dos estores (de trás da janela só se via o topo); livre do móvel da TV e das mesas
+    const k = 1.35;
+    const tx = 1.90;
+    const tz = 5.75;
+    [[0.52, 0.70, 0.55], [0.40, 0.60, 0.95], [0.27, 0.50, 1.30]].forEach(([r, h, y]) => {
+      const c = new THREE.Mesh(new THREE.ConeGeometry(r * k, h * k, 14), matTree);
+      c.position.set(tx, 0.13 + y * k, tz);
+      c.castShadow = c.receiveShadow = true;
+      natalP2.add(c);
+    });
+    addCylinder(natalP2, 0.04 * k, 0.25 * k, tx, 0.25, tz, matWalnut);
+    const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.07 * k), new THREE.MeshBasicMaterial({ color: 0xffe08a, toneMapped: false }));
+    star.position.set(tx, 0.13 + 1.59 * k, tz);
+    natalP2.add(star);
+    for (let i = 0; i < 44; i++) {                       // espiral de luzes à volta da árvore
+      const t = i / 44;
+      const r = (0.50 * (1 - t) + 0.07) * k;
+      const a = i * 2.4;
+      addBulb(natalP2, 0.026, tx + Math.cos(a) * r, 0.13 + (0.45 + t * 1.15) * k, tz + Math.sin(a) * r);
+    }
+    // prendas ao pé da árvore
+    const matGiftRed = new THREE.MeshStandardMaterial({ color: 0xb3342c, roughness: 0.6 });
+    const matGiftWhite = new THREE.MeshStandardMaterial({ color: 0xf1ece2, roughness: 0.6 });
+    const matGiftGreen = new THREE.MeshStandardMaterial({ color: 0x3d6b4a, roughness: 0.6 });
+    [[0.26, 0.20, 0.26, -0.42, 0.18, matGiftRed], [0.22, 0.28, 0.22, -0.30, -0.28, matGiftWhite],
+     [0.20, 0.16, 0.30, 0.10, 0.46, matGiftGreen], [0.18, 0.18, 0.18, -0.58, -0.22, matGiftRed]].forEach(([w, h, d, dx, dz, mat]) => {
+      addBox(natalP2, w, h, d, tx + dx * k, 0.13 + h / 2, tz + dz * k, mat);
+      addBox(natalP2, w + 0.01, h + 0.01, 0.03, tx + dx * k, 0.13 + h / 2, tz + dz * k, matGold);   // fita
+    });
+  }
+  {
+    // jardim: fios de luzes nos muros laterais, dois a atravessar e um no muro da frente
+    const top = 1.66;
+    const xi = W / 2 - 0.05;
+    [-xi, xi].forEach(x => [[6.9, 8.7], [8.7, 10.5], [10.5, 12.3]].forEach(([za, zb]) => lightString(natalP1, [x, top, za], [x, top, zb], 0.16)));
+    [8.2, 10.4].forEach(z => lightString(natalP1, [-xi, top, z], [xi, top, z], 0.55));
+    lightString(natalP1, [-1.85, 1.06, 12.51], [0.6, 1.06, 12.51], 0.1);
+    lightString(natalP1, [0.6, 1.06, 12.51], [3.0, 1.06, 12.51], 0.1);
+    // coroa de Natal na porta de entrada
+    const wy = VH * 0.72;
+    const wreath = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.05, 8, 24), new THREE.MeshStandardMaterial({ color: 0x2f5a3a, roughness: 0.95 }));
+    wreath.position.set(-2.50, wy, ZF + 0.08);
+    natalP1.add(wreath);
+    const matBow = new THREE.MeshStandardMaterial({ color: 0xb3342c, roughness: 0.6 });
+    [-0.6, 0.6].forEach(rz => {
+      const bow = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.06, 0.03), matBow);
+      bow.position.set(-2.50, wy - 0.17, ZF + 0.12);
+      bow.rotation.z = rz;
+      natalP1.add(bow);
+    });
+  }
+  // pisca-pisca: dois conjuntos que se alternam (o app chama isto de tempos a tempos)
+  const natal = {
+    groups: [natalP1, natalP2],
+    twinkle(phase) {
+      bulbMats.forEach(({ hex, set, mat }) => mat.color.setHex(hex).multiplyScalar((set === 'A') === (phase === 0) ? 1 : 0.3));
+    }
+  };
   // Cortinados leves junto ao envidraçado
   const matSheer = new THREE.MeshStandardMaterial({ color: 0xefe7db, roughness: 1, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
   addWaveCurtains(p2, 'cortina_sala', [[3.05, -1, 0.50, 1.62], [-0.15, 1, 0.50, 1.62]], ZF - 0.22, matSheer);
@@ -740,10 +805,11 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   addBox(p2, 0.80, 0.92, 2.30, 1.47, 0.52, -4.60, matQuartz);
   [-5.30, -4.60, -3.90].forEach(sz => addBarStool(p2, 2.20, sz));
   addLight(p2, 'candeeiro_ilha', 1.47, 1.65, -4.60, 0xffd584, 0.14, 0.07, 2.00, 4.4);
-  [-5.35, -4.60, -3.85].forEach(pz => {
+  extras.candeeiro_ilha = [-5.35, -4.60, -3.85].map(pz => {
     const globe = new THREE.Mesh(new THREE.SphereGeometry(0.09, 16, 16), matClearGlass);
     globe.position.set(1.47, 1.50, pz);
     p2.add(globe);
+    return globe;
   });
 
   addLight(p2, 'sanca_sala', 1.45, 2.02, 6.45, 0xffcc66, 3.10, 0.06, 0.10, 5.0);
@@ -913,7 +979,7 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
       (gltf) => {
         const targetGroup = floorGroups[floorNum];
         // Preserva luzes/estores interativos caso o GLB não os inclua
-        const keep = targetGroup.children.filter(c => c.userData && c.userData.key);
+        const keep = targetGroup.children.filter(c => c.userData && (c.userData.key || c.userData.device));
         targetGroup.clear();
         gltf.scene.traverse((node) => {
           if (node.isMesh) {
@@ -1002,6 +1068,80 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
     });
     subRoots.forEach(bakeGroup);
   }
+  // ---------------------------------------------------------------------------
+  // Peças dos aparelhos: cada uma vai para um grupo próprio, que o editor de posições move e roda.
+  // root.position = sítio do aparelho; o grupo interior desfaz esse desvio, por isso as peças
+  // mantêm as coordenadas do piso (estores, auréolas e cortinas continuam a funcionar).
+  // ---------------------------------------------------------------------------
+  function wrapDevice(key, floor, objects, at) {
+    const root = new THREE.Group();
+    root.userData = { bakeRoot: true, device: key };
+    root.position.copy(at);
+    const inner = new THREE.Group();
+    inner.position.copy(at).negate();
+    inner.add(...objects);
+    root.add(inner);
+    floorGroups[floor].add(root);
+    return root;
+  }
+  scene.updateMatrixWorld(true);
+  Object.entries(sceneObjects).forEach(([key, o]) => {
+    let top = o.mesh;
+    while (top.parent && top.parent !== scene && ![1, 2, 3].some(p => floorGroups[p] === top.parent)) top = top.parent;
+    const floor = [1, 2, 3].find(p => floorGroups[p] === top.parent);
+    if (!floor) return;                                        // cobertura (solar): fixa
+    const at = floorGroups[floor].worldToLocal(o.mesh.getWorldPosition(new THREE.Vector3()));
+    const objects = whole[key] ? [whole[key]]
+      : [...(o.panels || o.parts?.map(x => x.mesh) || [o.mesh]), ...(o.light ? [o.light] : []), ...(extras[key] || [])];
+    o.root = wrapDevice(key, floor, objects, at);
+    o.home = { floor: String(floor), x: at.x, y: at.y, z: at.z };
+  });
+
+  // Peça por tipo, para os aparelhos que não vêm desenhados (tomadas, importados do HA)
+  const matPiece = new THREE.MeshStandardMaterial({ color: 0xf2f2f0, roughness: 0.4 });
+  const matPieceDark = new THREE.MeshStandardMaterial({ color: 0x17181b, roughness: 0.3, metalness: 0.3 });
+  const PIECES = {                                             // [altura a que fica, corpo, detalhe]
+    light:   [2.00, ['sphere', 0.14], null],
+    blind:   [1.20, ['box', 1.20, 1.40, 0.06], null],
+    curtain: [1.20, ['box', 0.90, 2.20, 0.10], null],
+    ac:      [1.90, ['box', 0.95, 0.28, 0.22], ['box', 0.85, 0.03, 0.02, 0, -0.08, 0.12]],
+    tv:      [1.30, ['box', 1.10, 0.64, 0.04], null],
+    vacuum:  [0.18, ['cyl', 0.17, 0.10], ['cyl', 0.05, 0.03, 0, 0.06, 0]],
+    laundry: [0.47, ['box', 0.60, 0.85, 0.60], ['cyl', 0.19, 0.03, 0, 0, 0.31, Math.PI / 2]],
+    heater:  [0.90, ['cyl', 0.26, 1.60], null],
+    charger: [1.10, ['box', 0.30, 0.46, 0.11], ['box', 0.02, 0.30, 0.01, 0.09, 0, 0.06]],
+    camera:  [1.70, ['box', 0.12, 0.12, 0.16], ['cyl', 0.035, 0.02, 0, 0, 0.09, Math.PI / 2]],
+    lock:    [1.00, ['box', 0.08, 0.24, 0.05], ['cyl', 0.025, 0.03, 0, 0.04, 0.035, Math.PI / 2]],
+    hub:     [0.50, ['box', 0.14, 0.05, 0.14], null],
+    switch:  [0.35, ['box', 0.10, 0.10, 0.05], ['box', 0.05, 0.05, 0.01, 0, 0, 0.03]],
+    solar:   [0.62, ['box', 0.20, 1.00, 0.60], null],
+    other:   [0.60, ['box', 0.25, 0.25, 0.25], null]
+  };
+  const pieceHeight = type => (PIECES[type] || PIECES.other)[0];
+  function shape(group, [kind, a, b, c, ...rest], mat) {
+    if (kind === 'box') { const [x = 0, y = 0, z = 0] = rest; return addBox(group, a, b, c, x, y, z, mat); }
+    if (kind === 'sphere') { const m = new THREE.Mesh(new THREE.SphereGeometry(a, 16, 12), mat); group.add(m); return m; }
+    // cilindro: ['cyl', raio, altura, x, y, z, inclinação]
+    const [y = 0, z = 0, tilt = 0] = rest;
+    const m = addCylinder(group, a, b, c || 0, y, z, mat);
+    m.rotation.x = tilt;
+    return m;
+  }
+  // devolve { mesh, root, made } já pousado no piso 1; quem chama põe-no no sítio
+  function makePiece(key, type) {
+    const [, bodyDef, detailDef] = PIECES[type] || PIECES.other;
+    const dark = type === 'tv' || type === 'camera';
+    const group = new THREE.Group();
+    const mat = (type === 'camera' ? matPiece : dark ? matPieceDark : matPiece).clone();   // próprio: acende com o estado
+    if (type === 'light') { mat.color.setHex(0xffdca8); mat.emissive.setHex(0xffdca8); mat.emissiveIntensity = 0.5; }
+    const body = shape(group, bodyDef, mat);
+    body.userData.key = key;
+    interactiveMeshes.push(body);
+    if (detailDef) shape(group, detailDef, matPieceDark);
+    const root = wrapDevice(key, 1, [group], new THREE.Vector3());
+    return { mesh: body, root, made: true };
+  }
+
   [floorGroups[1], floorGroups[2], floorGroups[3], roofSlab, roofGroup].forEach(bakeGroup);
 
   return {
@@ -1011,6 +1151,9 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
     exteriors,
     interactiveMeshes,
     sceneObjects,
+    natal,
+    makePiece,
+    pieceHeight,
     loadCustomFloorModel
   };
 }

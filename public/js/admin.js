@@ -98,6 +98,11 @@ function show(v) {
   window.history.replaceState(null, '', `#${v}`);
   if (v === 'ha') loadEntities();
   if (v === 'log') loadLog();
+  // o 3D só carrega (e só gasta GPU) enquanto esta vista está aberta
+  const frame = $('#position-frame');
+  if (v === 'position') { if (!frame.getAttribute('src')) frame.src = '/?posicionar=1'; }
+  else frame.removeAttribute('src');
+  document.body.classList.toggle('positioning', v === 'position');
   if (v === 'st') { loadHooks(); loadStWeb(); }
   if (v === 'energy') renderEnergy();
   render();
@@ -506,6 +511,7 @@ const SET_UI = [
   { k: 'cardScenes', label: 'Cenas' },
   { k: 'stOnly', label: 'Só o que está na SmartThings', note: 'teste: esconde planeados e o resto no tablet' },
   { k: 'weatherPill', label: 'Meteorologia na barra de topo' },
+  { k: 'natal', label: 'Modo Natal', options: [['auto', 'Automático (1 dez – 6 jan)'], ['on', 'Ligado'], ['off', 'Desligado']] },
   { group: 'Simulação do tempo' },
   { k: 'wxSim', label: 'Tempo no 3D', options: [['auto', 'IPMA'], ['sun', 'Sol'], ['cloud', 'Nublado'], ['rain', 'Chuva'], ['storm', 'Trovoada'], ['snow', 'Neve'], ['fog', 'Nevoeiro']] },
   { group: 'Modo ambiente' },

@@ -1901,14 +1901,13 @@ html.tablet .dev-meta, html.tablet .quick-meta { font-size: 0.9rem; }
 .scene-go { display: none; }
 .scene { padding-right: 12px; min-height: 56px; }
 .scene.ran::after { content: 'feito'; position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: 0.78rem; color: var(--lime); }
-.tag::after { content: ''; position: absolute; inset: -8px; }          /* área de toque maior sem mudar o desenho */
+.tag::after { content: ''; display: block; position: absolute; inset: -8px; width: auto; height: auto; background: none; }   /* área de toque maior sem mudar o desenho */
 #conn-status:not(.offline) { display: none; }          /* o ícone de rede só aparece quando há falha */
 .chip-row[hidden] { display: none; }
 
 /* ---- telemóvel: correções da avaliação ---- */
 html.phone .dev-tile button:not(.ctl-toggle):not(.toggle) { min-height: 44px; }
-html.phone .ctl-toggle { height: 24px; min-height: 0; position: relative; }
-html.phone .ctl-toggle::before { content: ''; position: absolute; inset: -10px -6px; }
+html.phone .ctl-toggle { height: 24px; min-height: 0; }
 html.phone .dev-name { overflow-wrap: anywhere; }
 html.phone .clock { display: none; }
 html.phone .seg { display: grid; grid-template-columns: repeat(4, 1fr); }
@@ -1918,3 +1917,22 @@ html.phone .ds-ctl input[type=range] { height: 44px; }
 html.phone-mini .scene-ic { display: none; }
 html.phone-mini .scene { min-height: 64px; }
 html.phone-mini .scene-name { font-size: 1rem; }
+
+/* ---------- toque: área mínima para o dedo ---------- */
+.ctl-toggle { position: relative; }
+.ctl-toggle::before { content: ''; position: absolute; inset: -12px -8px; }
+.ctl-pill, .ctl-seg button { min-height: 44px; }
+.seg.mini button { height: 44px; }
+
+/* ---------- cenas: a enviar / feito / falhou (selo no canto, sem tapar o nome) ---------- */
+.scene.pending::after, .scene.failed::after, .scene.ran::after, html.phone .scene.pending::after, html.phone .scene.failed::after, html.phone .scene.ran::after {
+  position: absolute; top: 3px; bottom: auto; right: 8px; left: auto; transform: none; padding: 0 8px; border-radius: 99px; background: #2e2a26; font-size: 0.7rem; line-height: 1.5; white-space: nowrap; }
+html.phone .scene.pending::after, html.phone .scene.failed::after, html.phone .scene.ran::after { top: 13px; left: 50%; right: auto; transform: translateX(-50%); padding: 3px 8px; }
+.scene.pending::after { content: 'a enviar…'; color: var(--muted); }
+.scene.failed::after { content: 'falhou'; color: var(--amber); }
+.scene.failed { border-color: var(--amber); }
+
+.w-home-grid > div[hidden] { display: none; }
+
+#offline-banner { position: fixed; left: 50%; top: calc(84px + env(safe-area-inset-top)); transform: translateX(-50%); z-index: 96; max-width: calc(100vw - 24px); width: max-content; padding: 10px 18px; border-radius: 99px; background: var(--amber); color: #2b2825; font-weight: 600; font-size: 0.95rem; text-align: center; pointer-events: none; }
+html.phone #offline-banner { top: calc(68px + env(safe-area-inset-top)); }

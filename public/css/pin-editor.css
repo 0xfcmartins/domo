@@ -1,0 +1,50 @@
+/* editor de posições (?posicionar): só o 3D, o painel e os marcadores */
+body.pin-editing > :not(#canvas-container):not(#pin-editor):not(#pin-handles):not(#toast):not(#pair-overlay):not(svg):not(script) { display: none !important; }
+#pin-editor { color-scheme: dark; position: fixed; top: 10px; right: 10px; bottom: 10px; width: 300px; z-index: 70; display: flex; flex-direction: column; gap: 8px; padding: 14px; border-radius: 18px; background: rgba(34, 30, 26, 0.94); border: 1px solid var(--line); color: #f7f5f2; }
+#pin-editor button, #pin-editor input { font: inherit; color: inherit; }
+#pin-editor button { background: rgba(255, 255, 255, 0.07); border: 1px solid transparent; border-radius: 10px; min-height: 40px; padding: 6px 10px; cursor: pointer; }
+#pin-editor button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.13); }
+#pin-editor button:disabled { opacity: 0.35; cursor: default; }
+#pin-editor button:focus-visible, .pe-handle:focus-visible { outline: 2px solid #bfe59a; outline-offset: 2px; }
+#pin-editor header { display: flex; justify-content: space-between; align-items: baseline; }
+#pe-status { font-size: 0.78rem; color: #bfe59a; }
+#pe-status.error { color: #f09a8a; }
+.pe-seg, .pe-row { display: flex; gap: 6px; align-items: center; }
+.pe-seg button, .pe-row button { flex: 1; }
+#pin-editor .pe-seg button.active { background: #bfe59a; color: #1f241a; }
+.pe-row > span { font-size: 0.78rem; color: var(--muted); }
+#pe-search { background: rgba(0, 0, 0, 0.25); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; }
+#pe-list { flex: 1; min-height: 80px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.18) transparent; }
+#pe-list h4 { margin: 8px 0 2px; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+#pin-editor .pe-item { display: flex; align-items: center; gap: 10px; text-align: left; flex: none; user-select: none; padding: 3px 10px; line-height: 1.25; }
+#pin-editor .pe-item.sel { border-color: #bfe59a; }
+.pe-item svg { width: 18px; height: 18px; flex: none; }
+.pe-item span { flex: 1; min-width: 0; }
+.pe-item b, .pe-item small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pe-item b { font-weight: 500; font-size: 0.86rem; }
+.pe-item small { font-size: 0.72rem; color: var(--muted); }
+.pe-item i { font-style: normal; font-size: 0.68rem; color: #bfe59a; }
+#pe-card { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 0.82rem; }
+#pe-card[hidden] { display: none; }
+#pe-card label { display: grid; grid-template-columns: 1fr auto; gap: 2px; }
+#pe-card input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: #bfe59a; }
+.pe-hint { margin: 0; font-size: 0.72rem; color: var(--muted); }
+
+#pin-handles { position: fixed; inset: 0; z-index: 60; pointer-events: none; }
+.pe-handle { position: absolute; left: -22px; top: -22px; width: 44px; height: 44px; display: grid; place-items: center; padding: 0; background: none; border: 0; color: #f7f5f2; pointer-events: auto; touch-action: none; cursor: grab; }
+.pe-handle[hidden] { display: none; }
+.pe-dot { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: rgba(34, 30, 26, 0.94); border: 2px solid #bfe59a; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45); }
+.pe-handle.planned .pe-dot { border: 1.5px dashed rgba(247, 245, 242, 0.65); }
+.pe-dot svg { width: 15px; height: 15px; }
+.pe-label { position: absolute; top: 40px; left: 50%; transform: translateX(-50%); white-space: nowrap; padding: 2px 8px; border-radius: 8px; background: rgba(34, 30, 26, 0.94); font: 500 0.74rem 'Outfit', system-ui, sans-serif; opacity: 0; pointer-events: none; }
+.pe-handle:hover .pe-label, .pe-handle.sel .pe-label, .pe-handle.dragging .pe-label, .pe-handle:focus-visible .pe-label { opacity: 1; }
+.pe-handle:hover, .pe-handle.sel, .pe-handle.dragging { z-index: 2; }
+.pe-handle.sel .pe-dot, .pe-handle.dragging .pe-dot { background: #bfe59a; color: #1f241a; border: 2px solid #fff; box-shadow: 0 0 0 4px rgba(191, 229, 154, 0.45), 0 3px 10px rgba(0, 0, 0, 0.45); }
+.pe-handle.dragging { cursor: grabbing; }
+.pe-handle.dragging .pe-dot { transform: scale(1.2); }
+
+@media (max-width: 760px) {
+  #pin-editor { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; height: 42vh; overflow-y: auto; }
+  #pe-list { flex: none; max-height: 30vh; }
+  .pe-hint { display: none; }
+}

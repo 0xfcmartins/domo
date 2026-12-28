@@ -33,6 +33,15 @@ test('health responde', async () => {
   assert.equal(j.ok, true);
 });
 
+test('ficheiros estáticos: gzip e ETag', async () => {
+  const r = await fetch(`${B}/js/app.js`, { headers: { 'Accept-Encoding': 'gzip' } });
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('content-encoding'), 'gzip');
+  assert.equal(await r.text(), fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf-8'));
+  const again = await fetch(`${B}/js/app.js`, { headers: { 'If-None-Match': r.headers.get('etag') } });
+  assert.equal(again.status, 304);
+});
+
 test('sem ligações não há valores inventados', async () => {
   const s = await (await fetch(`${B}/api/state`)).json();
   assert.equal(s.climate.indoorTemp, null);
@@ -101,4 +110,13 @@ test('pinos: guarda a posição no 3D, rejeita valores maus e repõe', async () 
   assert.equal(r.status, 200);
   s = await (await fetch(`${B}/api/state`)).json();
   assert.equal(s.devices.tv_sala.pin, null);
+});
+
+test('posição de uma peça guarda a rotação', async () => {
+  const pin = async () => (await (await fetch(`${B}/api/state`)).json()).devices.tv_sala.pin;
+  assert.equal((await post('/api/pin', { key: 'tv_sala', floor: '2', x: 1, y: 1, z: 1, ry: -90 })).status, 200);
+  assert.equal((await pin()).ry, 270);
+  assert.equal((await post('/api/pin', { key: 'tv_sala', floor: '2', x: 1, y: 1, z: 1, ry: 'x' })).status, 400);
+  assert.equal((await post('/api/pin', { key: 'tv_sala', clear: true })).status, 200);
+  assert.equal(await pin(), null);
 });

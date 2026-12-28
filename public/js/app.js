@@ -22,6 +22,26 @@ let state = {
 let activeFloor = '1';
 let showRoof = false;
 let backendOnline = false;
+// faixa "sem ligação": só depois de uns segundos, para os soluços do SSE não a fazerem piscar
+var offlineTimer = null;
+function setOnline(on) {
+  backendOnline = on;
+  if (on) {
+    clearTimeout(offlineTimer); offlineTimer = null;
+    document.getElementById('offline-banner')?.remove();
+    return;
+  }
+  if (offlineTimer || DEMO || document.getElementById('offline-banner')) return;
+  const since = new Date().toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+  offlineTimer = setTimeout(() => {
+    offlineTimer = null;
+    const el = document.createElement('div');
+    el.id = 'offline-banner';
+    el.setAttribute('role', 'alert');
+    el.textContent = `Sem ligação ao servidor desde as ${since}`;
+    document.body.appendChild(el);
+  }, 4000);
+}
 
 // Setup Three.js
 const container = document.getElementById('canvas-container');
@@ -36,6 +56,7 @@ var DEMO = qs.get('demo') === '1';
 var ENERGY_SIM = DEMO || qs.get('sim') === '1';
 // Tablet de parede (/): só controlo rápido. Operador no PC local (/operador): energia, animais, definições.
 const OPERATOR = document.documentElement.classList.contains('op');
+const EDIT_PINS = new URLSearchParams(location.search).has('posicionar');   // editor de posições (/admin)
 const PHONE = document.documentElement.classList.contains('phone');          // telemóvel: layout vertical, 3D leve
 const MINI = document.documentElement.classList.contains('phone-mini');      // Flip dobrado (ecrã de capa): sem 3D
 const isTouch = window.matchMedia('(pointer: coarse)').matches;
@@ -116,6 +137,9 @@ const {
   exteriors,
   interactiveMeshes,
   sceneObjects,
+  natal,
+  makePiece,
+  pieceHeight,
   loadCustomFloorModel
 } = (window.__tBuild0 = performance.now(), buildHouseScene(scene, { anisotropy: Math.min(LOW ? 4 : 8, renderer.capabilities.getMaxAnisotropy()) }));
 window.__tBuild1 = performance.now();
@@ -134,6 +158,7 @@ const VIEWS = {
   all: { pos: [-22.0, 15.5, 20.5], target: [0, 4.4, 0.6] }
 };
 let fly = null;
+const WAKE_FLY_MS = 450;   // regresso do modo ambiente: curto, para responder ao toque
 let controlsActive = false;
 controls.addEventListener('start', () => { fly = null; controlsActive = true; viewTakenOver = true; });   // arrastar a meio da abertura: fica o ângulo escolhido
 controls.addEventListener('end', () => { controlsActive = false; });
@@ -145,6 +170,17 @@ function requestRender(frames = 2) { if (MINI) return; renderFrames = Math.max(r
 function invalidateShadows() { shadowsDirty = true; requestRender(); }
 controls.addEventListener('change', () => requestRender());
 window.addEventListener('resize', () => requestRender());
+// O Android pode retirar a memória gráfica a um tablet sempre ligado. As texturas geradas, o mapa de
+// ambiente e as sombras perdem-se: recarregar é a forma segura de recuperar tudo
+let contextLostTimer = null;
+renderer.domElement.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  contextLostTimer ??= setTimeout(() => location.reload(), 10000);   // se não for devolvida
+});
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  clearTimeout(contextLostTimer);
+  location.reload();
+});
 
 // Enquadramento consciente da UI: o centro da vista foge ao painel (lateral em paisagem,
 // folha inferior em retrato) e em retrato a câmara afasta-se para a maquete caber na largura.
@@ -210,7 +246,12 @@ function initPhoneSheet() {
   ['.bottom-row', '.quick-card', '.right-col'].forEach(sel => { const n = document.querySelector(sel); if (n) body.append(n); });
   sheet.append(handle, body);
   document.body.append(sheet);
-  const stops = () => [Math.round(window.innerHeight * 0.17), Math.round(window.innerHeight * 0.58), Math.round(window.innerHeight * 0.86)];
+  const stops = () => {
+    const mid = Math.round(window.innerHeight * 0.58);
+    const scenes = body.querySelector('.bottom-row')?.offsetHeight || 0;   // recolhido mostra as cenas inteiras
+    const low = scenes ? handle.offsetHeight + scenes + (parseFloat(getComputedStyle(sheet).paddingBottom) || 0) + 8 : 0;
+    return [Math.min(mid - 40, Math.max(Math.round(window.innerHeight * 0.17), low)), mid, Math.round(window.innerHeight * 0.86)];
+  };
   let h = stops()[1];
   let startY = 0, startH = 0, drag = false, moved = false;
   const apply = (v, anim) => { h = v; sheet.style.transition = anim ? 'height 0.25s ease' : 'none'; sheet.style.height = `${v}px`; };
@@ -235,6 +276,40 @@ function initPhoneSheet() {
   };
   handle.addEventListener('pointerup', end);
   handle.addEventListener('pointercancel', end);
+  // arrastar pelo conteúdo: para cima abre o painel antes de fazer scroll; para baixo, já no topo, recolhe-o.
+  // Nunca a partir de "Manter" (o gesto não seria cancelado e a porta abria) nem de um cursor
+  let touch = null;
+  body.addEventListener('touchstart', e => {
+    touch = e.touches.length === 1 && !e.target.closest('.hold, input')
+      ? { x: e.touches[0].clientX, y: e.touches[0].clientY, h, mode: null } : null;
+  }, { passive: true });
+  body.addEventListener('touchmove', e => {
+    if (!touch) return;
+    const dy = touch.y - e.touches[0].clientY;
+    if (!touch.mode) {
+      if (!dy) return;
+      const s = stops();
+      const sheetMove = Math.abs(dy) > Math.abs(e.touches[0].clientX - touch.x) && (dy > 0 ? h < s[2] - 2 : body.scrollTop <= 0 && h > s[0] + 2);
+      touch.mode = sheetMove ? 'sheet' : 'scroll';
+    }
+    if (touch.mode !== 'sheet') return;
+    e.preventDefault();
+    if (Math.abs(dy) > 8) swallowClick = true;
+    const s = stops();
+    apply(Math.min(s[2], Math.max(s[0], touch.h + dy)), false);
+    reframe();
+  }, { passive: false });
+  const release = () => {
+    if (touch?.mode === 'sheet') {
+      const s = stops();
+      const up = h > touch.h;
+      apply(Math.abs(h - touch.h) < 30 ? touch.h : (up ? s.find(v => v >= h - 1) ?? s[2] : [...s].reverse().find(v => v <= h + 1) ?? s[0]), true);
+      setTimeout(reframe, 280);
+    }
+    touch = null;
+  };
+  body.addEventListener('touchend', release);
+  body.addEventListener('touchcancel', release);
   window.addEventListener('resize', () => { const s = stops(); apply(s.reduce((a, b) => (Math.abs(b - h) < Math.abs(a - h) ? b : a)), false); reframe(); });
   setTimeout(reframe, 50);
 }
@@ -368,32 +443,50 @@ async function syncBackend() {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const remote = await res.json();
     state = remote;
-    backendOnline = true;
+    setOnline(true);
     applyRemoteSettings(state.settings);
     onlyFromSmartThings(state);
     reapplyEnergySim();
     updateAll();
 
-    const ev = new EventSource('/api/events');
-    // o EventSource volta a ligar sozinho; até lá o tablet mostra que está sem servidor e não envia comandos
-    ev.onerror = () => { window.domoAuthCheck?.(); if (backendOnline) { backendOnline = false; updateAll(); } };
-    ev.onopen = () => { if (!backendOnline) { backendOnline = true; updateAll(); } };
-    ev.onmessage = (msg) => {
-      backendOnline = true;
-      const prev = state;
-      state = JSON.parse(msg.data);
-      laundryNotices(prev, state);
-      applyRemoteSettings(state.settings);
-      onlyFromSmartThings(state);
-      reapplyEnergySim();
-      updateAll();
-    };
+    openEvents();
   } catch (err) {
     console.warn('[servidor] sem estado do servidor, nova tentativa em 5 s:', err?.message || err);
-    backendOnline = false;
+    setOnline(false);
     setTimeout(syncBackend, 5000);                // o tablet pode arrancar antes do servidor (falha de luz)
   }
 }
+
+// Estados em tempo real. O servidor envia um ping a cada 25 s: se passarem 60 s sem nada, a ligação
+// morreu em silêncio (Wi-Fi adormecido) e abre-se outra, que traz logo o estado completo
+const SSE_SILENCE_MS = 60000;
+let events = null;
+let lastEventAt = 0;
+function openEvents() {
+  events?.close();
+  const ev = events = new EventSource('/api/events');
+  lastEventAt = Date.now();
+  // o EventSource volta a ligar sozinho; até lá o tablet mostra que está sem servidor e não envia comandos
+  ev.onerror = () => { window.domoAuthCheck?.(); if (backendOnline) { setOnline(false); updateAll(); } };
+  ev.onopen = () => { lastEventAt = Date.now(); if (!backendOnline) { setOnline(true); updateAll(); } };
+  ev.addEventListener('ping', () => { lastEventAt = Date.now(); });
+  ev.onmessage = (msg) => {
+    lastEventAt = Date.now();
+    setOnline(true);
+    const prev = state;
+    state = JSON.parse(msg.data);
+    laundryNotices(prev, state);
+    applyRemoteSettings(state.settings);
+    onlyFromSmartThings(state);
+    reapplyEnergySim();
+    updateAll();
+  };
+}
+setInterval(() => {
+  if (!events || Date.now() - lastEventAt < SSE_SILENCE_MS) return;
+  if (backendOnline) { setOnline(false); updateAll(); }
+  openEvents();
+}, 10000);
 
 const READONLY = new Set(['camera', 'hub', 'solar', 'laundry']);
 
@@ -450,10 +543,10 @@ function setDeviceState(dev, on) {
 const sending = new Set();                        // aparelhos com um pedido em curso (a TV demora até 40 s a acordar)
 function toggleDevice(key) {
   const dev = state.devices[key];
-  if (!canControl(dev)) return Promise.resolve(false);
+  if (!canControl(dev)) { if (dev) toast(`${dev.name}: sem controlo`, 'i-wifi', true); return Promise.resolve(false); }
   if (sending.has(key)) { toast(`${dev.name}: já enviado, a aguardar o aparelho…`, 'i-wifi'); return Promise.resolve(null); }
   const want = !dev.state;
-  if (!backendOnline && !DEMO) return Promise.resolve(false);   // sem servidor não se finge o comando
+  if (!backendOnline && !DEMO) { toast('Sem ligação ao servidor: nada foi enviado', 'i-wifi', true); return Promise.resolve(false); }   // sem servidor não se finge o comando
   setDeviceState(dev, want);
   updateAll();
   if (!backendOnline) return Promise.resolve('local');
@@ -535,35 +628,45 @@ var sceneBusy = false;
 window.runScene = async (sceneName) => {
   const name = SCENE_NAMES[sceneName] ?? sceneName;
   if (sceneBusy) return;
-  sceneBusy = true;
-  setTimeout(() => { sceneBusy = false; }, 2500);                // evita tocar duas vezes sem querer
-  sceneFocus(sceneName);
-  // a cena corre na SmartThings (a mesma da app); se lá não existir, o tablet liga o que controla
-  let st = null;
-  if (!DEMO) {
-    try {
-      const r = await fetch(`/api/scene/${sceneName}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-      st = { ok: r.ok, ...(await r.json().catch(() => ({}))) };
-    } catch { st = { ok: false, detail: 'sem ligação ao servidor' }; }
-  }
-  if (st?.ok) toast(`Cena «${name}» executada na SmartThings`, 'i-check');
-  else {
-    sceneActions(sceneName);
-    const did = (SCENE_DEVICES[sceneName] ?? []).some(k => canControl(state.devices[k]));
-    toast(did ? `Cena «${name}»` : `Cena «${name}»: ${st?.detail || 'sem dispositivos instalados'}`, did ? 'i-check' : 'i-layers');
-  }
+  sceneBusy = true;                                             // até haver resposta
   const btn = document.querySelector(`.scene[onclick*="'${sceneName}'"]`);
-  if (btn) {
-    btn.classList.remove('ran');
-    void btn.offsetWidth;
-    btn.classList.add('ran');
-    setTimeout(() => btn.classList.remove('ran'), 1600);
+  btn?.classList.remove('ran', 'failed');
+  btn?.classList.add('pending');
+  let done = false;
+  try {
+    sceneFocus(sceneName);
+    // a cena corre na SmartThings (a mesma da app); só se lá não existir (404) é que o tablet liga o que controla
+    let st = null;
+    if (!DEMO) {
+      try {
+        const r = await fetch(`/api/scene/${sceneName}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(45000) });
+        st = { ok: r.ok, status: r.status, ...(await r.json().catch(() => ({}))) };
+      } catch (err) { st = { ok: false, detail: err?.name === 'TimeoutError' ? 'sem resposta a tempo' : 'sem ligação ao servidor' }; }
+    }
+    if (st?.ok) { done = true; toast(`Cena «${name}» executada na SmartThings`, 'i-check'); }
+    else if (DEMO || st.status === 404) {
+      const results = await Promise.all(sceneActions(sceneName));
+      done = results.length > 0 && results.every(Boolean);
+      if (done) toast(`Cena «${name}»`, 'i-check');
+      else if (!results.length) toast(`Cena «${name}»: ${st?.detail || 'sem dispositivos instalados'}`, 'i-layers', true);
+    } else toast(`Cena «${name}»: ${st.detail || st.error || 'falhou'}`, 'i-wifi', true);
+  } finally {
+    sceneBusy = false;
+    if (btn) {
+      btn.classList.remove('pending');
+      void btn.offsetWidth;
+      const cls = done ? 'ran' : 'failed';
+      btn.classList.add(cls);
+      setTimeout(() => btn.classList.remove(cls), 2000);
+    }
   }
 };
 // liga/desliga só o que existe e se pode controlar (os planeados não chegam ao tablet)
 function sceneSet(k, want) {
   const d = state.devices[k];
-  if (canControl(d) && !!d.state !== want) toggleDevice(k);
+  if (!canControl(d)) return null;
+  if (!!d.state === want) return Promise.resolve(true);
+  return toggleDevice(k).then(r => r === true || r === 'local');
 }
 function sceneFocus(sceneName) {
   if (sceneName === 'em_casa') selectFloor('all');
@@ -571,18 +674,12 @@ function sceneFocus(sceneName) {
   else if (sceneName === 'sala') focusPoint('2', [0.9, 0.6, 4.6], [-4.0, 6.0, 7.5]);
 }
 function sceneActions(sceneName) {
-  if (sceneName === 'em_casa') {
-    SCENE_DEVICES.em_casa.forEach(k => sceneSet(k, true));
-  } else if (sceneName === 'cinema_suite') {
-    sceneSet('estore_suite', false);
-    sceneSet('luz_suite', false);
-    sceneSet('led_painel_tv', true);
-    sceneSet('ac_suite', true);
-  } else if (sceneName === 'sala') {
-    sceneSet('sanca_sala', true);
-    sceneSet('candeeiro_ilha', true);
-    sceneSet('estore_sala', true);
-  }
+  const plan = {
+    em_casa: SCENE_DEVICES.em_casa.map(k => [k, true]),
+    cinema_suite: [['estore_suite', false], ['luz_suite', false], ['led_painel_tv', true], ['ac_suite', true]],
+    sala: [['sanca_sala', true], ['candeeiro_ilha', true], ['estore_sala', true]]
+  }[sceneName] ?? [];
+  return plan.map(([k, want]) => sceneSet(k, want)).filter(Boolean);
 }
 
 // ---------------------------------------------------------------------------
@@ -1184,10 +1281,7 @@ function quickMeta(d) {
 async function quickAction(key) {
   const res = await toggleDevice(key);
   const d = state.devices[key];
-  if (res === false) {
-    toast(`${QUICK_NAME[d.type] ?? d.name}: o comando não chegou ao dispositivo`, 'i-wifi', true);
-    return;
-  }
+  if (res === false || res === null) return;   // toggleDevice já disse o porquê
   const [msg, icon] = QUICK_DONE[d.type]?.(d) ?? [`${d.name}: ${d.state ? 'ligado' : 'desligado'}`, 'i-check'];
   toast(res === 'local' ? `${msg} · sem servidor` : msg, icon);
 }
@@ -1278,7 +1372,7 @@ function updateAll() {
   }
   if (typeof renderSheet === 'function') renderSheet();
   Object.entries(sceneObjects).forEach(([k, o]) => {     // o que não está na SmartThings nem no HA não se desenha
-    if (o.mesh && !k.startsWith('pet_')) { const v = !hiddenAppliances.has(k); if (o.mesh.visible !== v) { o.mesh.visible = v; invalidateShadows(); } }
+    if (o.mesh && !k.startsWith('pet_')) { const v = EDIT_PINS || !hiddenAppliances.has(k); if (o.mesh.visible !== v || (o.root && o.root.visible !== v)) { o.mesh.visible = v; if (o.root) o.root.visible = v; invalidateShadows(); } }
   });                          // o servidor não desfaz o modo de teste
   const c = state.climate;
   document.getElementById('target-temp').textContent = c.targetTemp.toFixed(1);
@@ -1476,26 +1570,66 @@ function updateLabelContent() {
 // Posição dos aparelhos no 3D (como o mapa da SmartThings): cada aparelho pode ter um pino
 // (piso + x/y/z); a câmara, as etiquetas e a ficha usam-no em vez da peça desenhada
 // ---------------------------------------------------------------------------
-const pinObjs = new Map();                          // key -> Mesh invisível presa ao grupo do piso
+const pinObjs = new Map();                          // key -> Mesh invisível presa ao grupo do piso (etiqueta e câmara)
+
+// põe a peça num piso/posição/rotação (graus). Devolve false se a peça não se mexe (cobertura)
+function placePiece(key, at) {
+  const o = sceneObjects[key];
+  const fg = at && floorGroups[Number(at.floor)];
+  if (!o?.root || !fg) return false;
+  const sig = `${at.floor}|${at.x}|${at.y}|${at.z}|${at.ry || 0}`;
+  if (o.sig === sig) return false;
+  o.sig = sig;
+  if (o.root.parent !== fg) {
+    fg.add(o.root);
+    o.root.traverse(n => { n.userData.floor = Number(at.floor); });   // floorOf() guarda o piso em cache
+  }
+  o.root.position.set(at.x, at.y, at.z);
+  o.root.rotation.y = THREE.MathUtils.degToRad(at.ry || 0);
+  return true;
+}
+// aparelho sem peça desenhada (tomadas, importados): cria-a pelo tipo
+function ensurePiece(key, d) {
+  let o = sceneObjects[key];
+  if (o && !o.pinOnly) return o;
+  o = sceneObjects[key] = makePiece(key, d.type);
+  prepareSolids(o.root);
+  return o;
+}
+function removePiece(key) {
+  const o = sceneObjects[key];
+  o.root.removeFromParent();
+  const i = interactiveMeshes.indexOf(o.mesh);
+  if (i >= 0) interactiveMeshes.splice(i, 1);
+  delete sceneObjects[key];
+}
+
 function applyPins() {
+  const all = state.allDevices || state.devices;
+  const held = pinEditor?.activeKey();              // a peça que está a ser arrastada não volta atrás
+  let moved = false;
   pinObjs.forEach((m, k) => {
-    if (state.devices[k]?.pin || state.allDevices?.[k]?.pin) return;
+    if (all[k]?.pin) return;
     m.removeFromParent(); pinObjs.delete(k);
-    const o = sceneObjects[k];
-    if (o) { if (o.pinOnly) delete sceneObjects[k]; else delete o.pin; }
+    if (sceneObjects[k]) delete sceneObjects[k].pin;
   });
-  Object.entries(state.allDevices || state.devices).forEach(([k, d]) => {
+  Object.entries(sceneObjects).forEach(([k, o]) => {      // sem pino: a peça volta ao sítio de origem
+    if (k === held || all[k]?.pin || !o.root) return;
+    if (o.made) { removePiece(k); moved = true; }
+    else moved = placePiece(k, o.home) || moved;
+  });
+  Object.entries(all).forEach(([k, d]) => {
     const p = d.pin; const fg = p && floorGroups[Number(p.floor)];
     if (!fg) return;
+    const o = ensurePiece(k, d);
+    if (k !== held) moved = placePiece(k, p) || moved;
     let m = pinObjs.get(k);
     if (!m) { m = new THREE.Mesh(new THREE.SphereGeometry(0.02), new THREE.MeshStandardMaterial({ visible: false })); m.userData.pin = k; pinObjs.set(k, m); }
     if (m.parent !== fg) fg.add(m);
     m.position.set(p.x, p.y, p.z);
-    const o = sceneObjects[k];
-    if (!o) sceneObjects[k] = { mesh: m, pinOnly: true };
-    else if (o.pinOnly) o.mesh = m;
-    else o.pin = m;
+    o.pin = m;
   });
+  if (moved) invalidateShadows();
   // etiqueta própria para cada aparelho que tem sítio no 3D (peça desenhada ou pino) e ainda não tem uma
   Object.entries(state.devices).forEach(([k, d]) => {
     if (!sceneObjects[k] || !['1', '2', '3'].includes(String(d.pin?.floor ?? d.floor))) return;
@@ -1511,43 +1645,24 @@ function applyPins() {
     if (L.dyn && !(state.devices[L.key] && sceneObjects[L.key])) { L.el.remove(); L.line?.remove(); L.dot?.remove(); LABELS.splice(i, 1); }
   }
 }
-const EDIT_PINS = new URLSearchParams(location.search).has('posicionar');
-var pinEditKey = null;
+var pinEditor = null;                               // arrastar marcadores (js/pin-editor.js), só com ?posicionar
+let pinEditorLoading = false;
 function pinEditUI() {
   if (!EDIT_PINS) return;
-  let el = document.getElementById('pin-edit');
-  if (!el) {
-    el = document.createElement('aside');
-    el.id = 'pin-edit';
-    el.innerHTML = `<b>Posicionar aparelhos</b><p>1. Escolhe um piso (R/C, Piso 2 ou 3). 2. Escolhe o aparelho. 3. Toca no sítio no 3D.</p>
-      <select id="pin-sel"></select><div class="pin-row"><button id="pin-clear">Repor</button><button id="pin-done">Fechar</button></div><small id="pin-msg"></small>`;
-    document.body.appendChild(el);
-    el.querySelector('#pin-sel').addEventListener('change', e => { pinEditKey = e.target.value || null; });
-    el.querySelector('#pin-done').onclick = () => { location.search = ''; };
-    el.querySelector('#pin-clear').onclick = async () => {
-      if (!pinEditKey) return;
-      await fetch('/api/pin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: pinEditKey, clear: true }) });
-      toast('Pino removido', 'i-check');
-    };
-  }
-  const sel = el.querySelector('#pin-sel');
-  const list = Object.entries(state.allDevices || state.devices).sort((a, b) => String(a[1].room).localeCompare(String(b[1].room)) || a[1].name.localeCompare(b[1].name));
-  sel.innerHTML = `<option value="">— escolhe o aparelho —</option>` + list.map(([k, d]) => `<option value="${esc(k)}" ${k === pinEditKey ? 'selected' : ''}>${d.pin ? '📍 ' : ''}${esc(d.name)} · ${esc(d.room || '')}</option>`).join('');
-}
-async function placePin(e) {                       // toque no 3D com o modo posicionar ativo
-  const key = pinEditKey;
-  const fl = Number(activeFloor);
-  const fg = floorGroups[fl];
-  if (!key) return toast('Escolhe primeiro o aparelho', 'i-hand', true);
-  if (!fg) return toast('Escolhe um piso (R/C, Piso 2 ou 3)', 'i-hand', true);
-  pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
-  pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
-  raycaster.setFromCamera(pointer, camera);
-  const hit = raycaster.intersectObjects(fg.children, true).find(h => !h.object.userData.pin && h.object.visible !== false);
-  if (!hit) return toast('Toca numa parte do piso', 'i-hand', true);
-  const p = fg.worldToLocal(hit.point.clone());
-  const r = await fetch('/api/pin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, floor: fl, x: p.x, y: p.y, z: p.z }) });
-  toast(r.ok ? `${(state.allDevices || state.devices)[key]?.name}: pino posto` : 'Não foi possível guardar o pino', r.ok ? 'i-check' : 'i-wifi', !r.ok);
+  if (pinEditor) return pinEditor.refresh();
+  if (pinEditorLoading || !(state.allDevices || Object.keys(state.devices).length)) return;
+  pinEditorLoading = true;
+  import('./pin-editor.js').then(m => {
+    pinEditor = m.startPinEditor({
+      THREE, camera, renderer, controls, floorGroups, sceneObjects, esc, selectFloor, flyTo, views: VIEWS,
+      requestRender, icon: deviceIcon, getState: () => state, getFloor: () => activeFloor, refresh: () => updateAll(), pieceHeight,
+      preview: (key, at) => {                       // a peça acompanha o arrasto
+        ensurePiece(key, (state.allDevices || state.devices)[key]);
+        if (placePiece(key, at)) { invalidateShadows(); requestRender(); }
+      }
+    });
+    updateAll();
+  }).catch(err => { console.error(err); toast('Não foi possível abrir o editor', 'i-wifi', true); });
 }
 const _lv = new THREE.Vector3();
 const _lv2 = new THREE.Vector3();
@@ -1631,8 +1746,10 @@ window.addEventListener('pointerup', (e) => {
   if (!e.isPrimary) return;
   if (e.target !== renderer.domElement) return;   // só toques no 3D (nunca através de painéis/etiquetas)
   if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 6) return;
+  // toque simples para acordar: a câmara volta à vista (o OrbitControls cancelou o voo no pointerdown)
+  if (wakeTap) { flyTo(VIEWS[activeFloor].pos, VIEWS[activeFloor].target, false, WAKE_FLY_MS); return; }
   if (floorAnim) return;   // a meio da transição há pisos meio apagados ou cortados: não ligar o que não se vê
-  if (EDIT_PINS) { placePin(e); return; }
+  if (EDIT_PINS) return;   // no editor de posições um toque no 3D não comanda aparelhos
 
   pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
   pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
@@ -1651,7 +1768,11 @@ window.addEventListener('pointerup', (e) => {
       toast(`${QUICK_NAME[d.type] ?? d.name}: mantenha premido no painel para ${QUICK_VERB[d.type]?.(d) ?? 'confirmar'}`, 'i-hand');
       focusDevice(key);
     } else {
-      toggleDevice(key);
+      // rodar ou limpar o ecrã não pode ligar nada: o 3D mostra, o comando fica na ficha ou no cartão
+      swallowClick = true;                        // a ficha pode abrir debaixo do dedo: o click não a atinge
+      focusDevice(key);
+      if (hasSheet(d)) openSheet(key);
+      else if (canControl(d)) toast(`${d.name}: comanda no painel`, 'i-hand');
     }
   }
 });
@@ -1660,7 +1781,9 @@ let lastMotion = 0;
 let lastFrameT = performance.now();
 let ambientSway = null;
 const _swayV = new THREE.Vector3();
-let petFrame = 0;
+const IDLE_FRAME_MS = 1000 / 30 - 4;   // folga de 4 ms para a variação do requestAnimationFrame
+let lastIdleDraw = 0;
+let lastAnim = -1e9;   // último frame com animação contínua (só conta no perfil leve)
 function animate() {
   requestAnimationFrame(animate);
   // tempo real entre frames: as animações têm a mesma velocidade a 30 ou a 60 fps
@@ -1714,28 +1837,33 @@ function animate() {
   // Resolução adaptativa
   const now = performance.now();
   if (moving || fly || controlsActive || damping) lastMotion = now;
-  const wantDPR = now - lastMotion < 180 ? DPR_MOVE : DPR_FULL;
+  // no tablet a resolução alta só volta após uma pausa: trocar realoca o buffer e, entre toques
+  // seguidos, dava engasgos
+  const wantDPR = now - lastMotion < (LOW ? 1500 : 180) ? DPR_MOVE : DPR_FULL;
+  // no perfil leve (tablet) a AO é só para a imagem parada: com chuva, animais ou modo ambiente
+  // cada frame pagaria o composer inteiro e o tablet caía para ~10 fps
+  if (LOW && (petsActive || wxActive || devActive || ambient)) lastAnim = now;
+  const aoRest = now - Math.max(lastMotion, lastAnim) > 180;
   // a oclusão ambiente entra em ~1/4 s quando tudo pára, em vez de aparecer de golpe
   if (gtaoPass) {
-    const kAO = LOW ? (now - lastMotion > 180 ? 1 : 0) : THREE.MathUtils.clamp((now - lastMotion - 180) / 260, 0, 1);
+    const kAO = LOW ? (aoRest ? 1 : 0) : THREE.MathUtils.clamp((now - lastMotion - 180) / 260, 0, 1);
     const want = AO_STRENGTH * EASE.fade(kAO);
     if (want !== gtaoPass.blendIntensity) { gtaoPass.blendIntensity = want; requestRender(1); }
   }
   if (wantDPR !== currentDPR) {
     currentDPR = wantDPR;
     renderer.setPixelRatio(currentDPR);
+    lastIdleDraw = 0;   // o canvas ficou vazio: desenha já, sem esperar pelo limite de 30 fps
     requestRender(1);
   }
 
-  // só os animais a mexer: chega desenhar a 20 fps (a imagem parada leva AO em resolução total)
-  if (petsActive && !wxActive && !devActive && !fly && !floorAnim && !controlsActive && !damping && !moving && !ambient) {
-    petFrame = (petFrame + 1) % 3;
-    if (petFrame !== 0) return;
-  }
-  // no modo ambiente a rotação desenha a 20 fps (1 em cada 3 frames)
-  if (ambient && !fly && !floorAnim) {
-    ambientFrame = (ambientFrame + 1) % 3;
-    if (ambientFrame !== 0) return;
+  // Sem ninguém a tocar (animais, chuva, modo ambiente) chegam 30 fps. Limita-se por tempo e não por
+  // contagem de frames, para dar o mesmo ritmo num ecrã de 60 Hz ou de 90 Hz (Tab A11+)
+  const idleAnim = !EDIT_PINS && !fly && !floorAnim &&
+    (ambient || ((petsActive || wxActive) && !devActive && !controlsActive && !damping && !moving));
+  if (idleAnim) {
+    if (tNow - lastIdleDraw < IDLE_FRAME_MS) return;
+    lastIdleDraw = tNow;
   }
 
   if (renderFrames > 0) {
@@ -1745,11 +1873,12 @@ function animate() {
     }
     const sy = shakes.length ? shakeY() : 0;   // tremor do "clack": só no desenho, os controlos não o veem
     camera.position.y += sy;
-    if (composer && currentDPR === DPR_FULL && now - lastMotion > 180) composer.render();
+    if (composer && currentDPR === DPR_FULL && aoRest) composer.render();
     else renderer.render(scene, camera);
     camera.position.y -= sy;
     if (sy) camera.updateMatrixWorld();          // as etiquetas projetam-se com a câmara sem tremor
     updateLabelPositions();
+    pinEditor?.position();
     if (statsEl) updateStats();
     renderFrames--;
     if (!window.__firstFrameMs) window.__firstFrameMs = performance.now();
@@ -1803,7 +1932,7 @@ let composer = null;
 let gtaoPass = null;
 const AO_STRENGTH = 0.9;
 if (AO_ENABLED) {
-  const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+  const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: LOW ? 2 : 4 });
   composer = new EffectComposer(renderer, rt);
   composer.setPixelRatio(DPR_FULL);
   composer.setSize(window.innerWidth, window.innerHeight);
@@ -1845,6 +1974,7 @@ function applyTimeOfDay(hour) {
   scene.environmentIntensity = 0.55 * (0.35 + 0.65 * day);
   renderer.toneMappingExposure = 1.05 * (0.82 + 0.18 * day);
   document.body.classList.toggle('night', nightFactor > 0.6);
+  if (wxFx) dimForWeather(wxFx);
   invalidateShadows();
   updateAll();
 }
@@ -1853,7 +1983,8 @@ function applyTimeOfDay(hour) {
 // O Chrome (Android) só aceita o pedido num gesto que "ativa" a página: levantar o dedo (pointerup)
 // ou clique — o pointerdown de um toque NÃO serve. Tenta em cada toque até conseguir e volta a
 // entrar se o sistema o tirar de ecrã inteiro. ?fullscreen=1 força também fora de ecrãs táteis.
-const wantFullscreen = (isTouch || qs.get('fullscreen') === '1') && qs.get('fullscreen') !== '0';
+// no telemóvel não: o ecrã inteiro escondia as horas e a bateria
+const wantFullscreen = (qs.get('fullscreen') === '1' || (isTouch && !PHONE)) && qs.get('fullscreen') !== '0';
 function enterFullscreen() {
   const el = document.documentElement;
   if (document.fullscreenElement || document.webkitFullscreenElement) return;
@@ -1899,7 +2030,7 @@ if (statsEl) setInterval(() => {
 
 // ---------------------------------------------------------------------------
 // Modo ambiente (proteção de ecrã do tablet de parede): após X min sem toques a interface
-// recolhe-se, fica o relógio grande e a casa roda devagar (20 fps, resolução leve).
+// recolhe-se, fica o relógio grande e a casa roda devagar (30 fps, resolução leve).
 // À noite fica parada e escurecida — custo praticamente zero. Um toque volta ao normal.
 // ---------------------------------------------------------------------------
 const IDLE_MS = (Number(qs.get('idle')) || 180) * 1000;
@@ -1942,8 +2073,9 @@ ambientEl.innerHTML = `
   </div>`;
 document.body.appendChild(ambientEl);
 let ambient = false;
-let ambientFrame = 0;
 let swallowPointerUp = false;
+var wakeTap = false;       // o gesto em curso foi o que acordou o modo ambiente
+var swallowClick = false;  // o click deste gesto não pode carregar em nada
 let idleTimer = null;
 
 // ---------------------------------------------------------------------------
@@ -2012,7 +2144,8 @@ function updateAmbientText() {
   document.getElementById('amb-time').textContent = now.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
   document.getElementById('amb-date').textContent = now.toLocaleDateString('pt-PT', { weekday: 'long', day: 'numeric', month: 'long' });
   const c = state.climate;
-  document.getElementById('amb-info').textContent = c.indoorTemp == null ? '' : `${tempTxt(c.indoorTemp, '°')} interior${c.humidity == null ? '' : ` · ${c.humidity}% HR`}`;
+  const climaTxt = c.indoorTemp == null ? '' : `${tempTxt(c.indoorTemp, '°')} interior${c.humidity == null ? '' : ` · ${c.humidity}% HR`}`;
+  document.getElementById('amb-info').textContent = natalOn() ? [natalGreeting(), climaTxt].filter(Boolean).join(' · ') : climaTxt;
   // Widget energia
   const e = state.energy;
   const loadW = Object.values(state.devices).reduce((a, d) => a + (d.planned || d.offline ? 0 : d.powerW || 0), 0);
@@ -2026,18 +2159,23 @@ function updateAmbientText() {
   document.getElementById('w-en-note').textContent = noSolar ? 'sem dados de energia' : solarW >= loadW ? `Solar cobre o consumo · excedente ${((solarW - loadW) / 1000).toFixed(2)} kW` : `Solar cobre ${cover}% do consumo`;
   // Widget casa
   const D = state.devices;
-  const live = d => d && d.link && !d.offline;        // só mostra estados que vêm de uma ligação real
+  const live = d => backendOnline && d && d.link && !d.offline;        // só mostra estados que vêm de uma ligação real
   document.getElementById('w-h-door').textContent = live(D.porta_entrada) ? (D.porta_entrada.state ? 'Trancada' : 'Destrancada') : '—';
   document.getElementById('w-h-gate').textContent = live(D.portao_garagem) ? (D.portao_garagem.state ? 'Aberto' : 'Fechado') : '—';
   document.getElementById('w-h-ev').textContent = live(D.wallbox_eqe) ? (D.wallbox_eqe.state ? kw(D.wallbox_eqe.powerW || 0) : 'Parado') : '—';
   document.getElementById('w-h-aqs').textContent = live(D.bomba_calor_aqs) && D.bomba_calor_aqs.tempC != null ? `${D.bomba_calor_aqs.tempC.toFixed(1).replace('.', ',')} °C` : '—';
   document.getElementById('w-home-temp').textContent = tempTxt(c.indoorTemp, '°');
   ['w-h-door', 'w-h-gate', 'w-h-ev', 'w-h-aqs'].forEach(id => { const el = document.getElementById(id); el.parentElement.hidden = el.textContent === '—'; });   // só o que existe
+  const homeGrid = document.getElementById('w-h-door').closest('.w-home-grid');
+  const homeCard = homeGrid?.closest('.widget, .w-card, .glass') ?? homeGrid;
+  if (homeCard) homeCard.style.display = [...homeGrid.children].every(n => n.hidden) ? 'none' : '';
 }
 function enterAmbient() {
-  if (ambient || PHONE) return;                     // sem modo ambiente no telemóvel
+  if (ambient || PHONE || EDIT_PINS) return;        // sem modo ambiente no telemóvel nem no editor
   closeEnergy();
   closePets();
+  if (sheetKey) closeSheet();
+  if (!document.getElementById('settings-panel').hidden) toggleSettings(false);
   ambient = true;
   updateAmbientText();
   document.body.classList.add('ambient');
@@ -2059,7 +2197,7 @@ function exitAmbient() {
   if (wxForced()) startWeatherFx(); else stopWeatherFx();
   document.body.classList.remove('ambient', 'ambient-night');
   updateFraming();
-  flyTo(VIEWS[activeFloor].pos, VIEWS[activeFloor].target);
+  flyTo(VIEWS[activeFloor].pos, VIEWS[activeFloor].target, false, WAKE_FLY_MS);
   requestRender();
 }
 function resetIdle() {
@@ -2068,19 +2206,30 @@ function resetIdle() {
   if (ms > 0) idleTimer = setTimeout(enterAmbient, ms);
 }
 window.addEventListener('pointerdown', (e) => {
+  if (e.isPrimary) { wakeTap = false; swallowClick = false; }
   if (ambient) {
-    e.stopPropagation();
-    e.preventDefault();
-    swallowPointerUp = true;
+    swallowClick = true;
+    // no 3D o gesto segue para a câmara (arrastar responde logo); o toque não liga aparelhos (wakeTap).
+    // Fora do 3D continua a ser engolido, para não carregar em nada que reapareça debaixo do dedo
+    if (e.target === renderer.domElement) {
+      wakeTap = true;
+    } else {
+      e.stopPropagation();
+      e.preventDefault();
+      swallowPointerUp = true;
+    }
     exitAmbient();
   }
   resetIdle();
 }, { capture: true });
+// um arrasto longo não pode cair no modo ambiente com o dedo no ecrã
+window.addEventListener('pointermove', (e) => { if (e.buttons) resetIdle(); }, { capture: true, passive: true });
 window.addEventListener('pointerup', (e) => {
+  resetIdle();
   if (swallowPointerUp) { e.stopPropagation(); swallowPointerUp = false; }
 }, { capture: true });
 window.addEventListener('click', (e) => {
-  if (document.body.classList.contains('ambient-exit-guard')) e.stopPropagation();
+  if (swallowClick) { swallowClick = false; e.stopPropagation(); e.preventDefault(); }
 }, { capture: true });
 setInterval(() => { if (ambient) updateAmbientText(); }, 20000);
 resetIdle();
@@ -3004,14 +3153,14 @@ const SETTINGS_KEY = 'domo.settings';
 const SETTINGS_DEFAULT = {
   roof: false, labels: true, petLabels: true, petModels: true,
   cardEnergy: true, cardClimate: true, cardScenes: true, planned: true, weatherPill: true,
-  ao: true, quality: 'auto', idleMin: 2, tabletAo: true, tabletQuality: 'auto', quickKeys: null, wxSim: 'auto', stOnly: false
+  natal: 'auto', ao: true, quality: 'auto', idleMin: 2, tabletAo: true, tabletQuality: 'auto', quickKeys: null, wxSim: 'auto', stOnly: false
 };
 var settings = (() => {   // var: pode ser consultado (como undefined) antes desta linha correr
   try { return { ...SETTINGS_DEFAULT, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; } catch { return { ...SETTINGS_DEFAULT }; }
 })();
 // As do tablet (mostrar/ocultar, modo ambiente, qualidade e AO do tablet) guardam-se no servidor e chegam
 // ao tablet pelo SSE. A qualidade e a AO do PC (quality, ao) ficam só no localStorage do PC.
-const SHARED_KEYS = ['roof', 'labels', 'petLabels', 'petModels', 'cardEnergy', 'cardClimate', 'cardScenes', 'planned', 'weatherPill', 'idleMin', 'tabletAo', 'tabletQuality', 'quickKeys', 'wxSim', 'stOnly'];
+const SHARED_KEYS = ['roof', 'labels', 'petLabels', 'petModels', 'cardEnergy', 'cardClimate', 'cardScenes', 'planned', 'weatherPill', 'idleMin', 'natal', 'tabletAo', 'tabletQuality', 'quickKeys', 'wxSim', 'stOnly'];
 function cacheSettings() {
   try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* modo privado: fica só nesta sessão */ }
 }
@@ -3068,6 +3217,7 @@ const SETTINGS_UI = [
   { k: 'labels', label: 'Etiquetas dos dispositivos' },
   { k: 'petLabels', label: 'Etiquetas dos animais' },
   { k: 'petModels', label: 'Animais em miniatura' },
+  { k: 'natal', label: 'Modo Natal', options: [['auto', 'Automático'], ['on', 'Ligado'], ['off', 'Desligado']], note: 'automático: 1 dez a 6 jan' },
   { group: 'Mostrar no ecrã' },
   { k: 'cardEnergy', label: 'Cartão Energia Hoje', note: 'só no operador' },
   { k: 'cardClimate', label: 'Cartão Clima & Conforto' },
@@ -3103,10 +3253,49 @@ function applySettings(changed = null) {
     requestRender();
   }
   if (gtaoPass) gtaoPass.enabled = OPERATOR ? settings.ao : settings.tabletAo;
+  applyNatal();
   resetIdle();
   updateFraming();
   updateAll();
   invalidateShadows();
+}
+
+// Modo Natal: árvore, prendas, luzes no jardim e coroa. 'auto' liga de 1 de dezembro a 6 de janeiro
+// (?natal=1 / ?natal=0 forçam, para testar). O pisca-pisca é só um ou outro conjunto de lâmpadas, a cada ~1 s
+let natalTimer = null;
+let natalPhase = 0;
+function natalOn() {
+  const q = qs.get('natal');
+  if (q === '1' || q === '0') return q === '1';
+  if (settings.natal === 'on') return true;
+  if (settings.natal === 'off') return false;
+  const d = new Date();
+  return d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 6);
+}
+function natalGreeting() {
+  const d = new Date(), m = d.getMonth(), day = d.getDate();
+  if (m === 11 && (day === 24 || day === 25)) return 'Feliz Natal';
+  if ((m === 11 && day === 31) || (m === 0 && day === 1)) return 'Feliz Ano Novo';
+  return 'Boas Festas';
+}
+function applyNatal() {
+  const on = natalOn();
+  natal.groups.forEach(g => { g.visible = on; });
+  document.body.classList.toggle('natal', on);
+  if (on && !natalTimer) {
+    natal.twinkle(natalPhase);
+    natalTimer = setInterval(() => {
+      if (document.hidden) return;
+      natalPhase ^= 1;
+      natal.twinkle(natalPhase);
+      requestRender();
+    }, 1100);
+  } else if (!on && natalTimer) {
+    clearInterval(natalTimer);
+    natalTimer = null;
+  }
+  invalidateShadows();
+  requestRender();
 }
 
 function renderSettings() {
@@ -3323,15 +3512,21 @@ function makeMist() {
   return grp;
 }
 const WX_LIGHT = { sun: 1, cloud: 0.55, rain: 0.4, storm: 0.28, fog: 0.5, snow: 0.6 };
-function startWeatherFx() {
-  stopWeatherFx();
-  const kind = currentWx();
-  const saved = { sun: sunLight.intensity, hemi: hemiLight.intensity, env: scene.environmentIntensity, fog: scene.fog };
-  const f = WX_LIGHT[kind] ?? 1;
+// escurece a luz conforme o tempo, guardando a da hora do dia para a repor
+function dimForWeather(fx) {
+  Object.assign(fx.saved, { sun: sunLight.intensity, hemi: hemiLight.intensity, env: scene.environmentIntensity });
+  const f = WX_LIGHT[fx.kind] ?? 1;
   sunLight.intensity *= f;
   scene.environmentIntensity *= 0.6 + 0.4 * f;
   hemiLight.intensity *= 0.75 + 0.25 * f;
-  const fx = { kind, saved, flashAt: 0, flashUntil: 0 };
+}
+function startWeatherFx() {
+  const kind = currentWx();
+  // já está a correr: recriar custava um engasgo (milhares de gotas, shader recompilado, sombras)
+  if (wxFx && wxFx.kind === kind) return;
+  stopWeatherFx();
+  const fx = { kind, saved: { fog: scene.fog }, flashAt: 0, flashUntil: 0 };
+  dimForWeather(fx);
   if (kind === 'rain' || kind === 'storm') {
     fx.rain = makeRain(LOW ? 7000 : 12000);
     scene.add(fx.rain);

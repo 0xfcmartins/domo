@@ -19,7 +19,7 @@
   <script>
     document.documentElement.classList.add(location.pathname.replace(/\/$/, '') === '/operador' ? 'op' : 'tablet');
     // telemóvel (iPhone, Android, Flip 5 aberto ou dobrado): layout vertical com painel arrastável
-    if (/iPhone|iPod|Android.*Mobile|Mobile.*Android/i.test(navigator.userAgent) || Math.min(innerWidth, innerHeight) <= 560) {
+    if (!/[?&]posicionar/.test(location.search) && (/iPhone|iPod|Android.*Mobile|Mobile.*Android/i.test(navigator.userAgent) || Math.min(innerWidth, innerHeight) <= 560)) {
       document.documentElement.classList.add('phone');
       if (innerWidth < 340) document.documentElement.classList.add('phone-mini');   // ecrã de capa do Flip dobrado
     }

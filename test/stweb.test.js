@@ -75,3 +75,11 @@ test('consumo: potência média da janela quando a Samsung dá power 0', () => {
   assert.equal(d.powerW, 100);
   assert.equal(d.energyKwh, 2.5);
 });
+
+test('cenas: apanha aparelhos aninhados e reconhece fechaduras e portões', () => {
+  const { sceneDeviceIds, opensAccess } = require('../lib/stweb');
+  assert.deepEqual(sceneDeviceIds([{ command: { devices: ['a'] } }, { if: { then: [{ command: { devices: ['b', 'a'] } }] } }]), ['a', 'b']);
+  assert.ok(opensAccess({ 'lock.lock': 'locked' }));
+  assert.ok(opensAccess({ 'garageDoorControl.door': 'closed' }));
+  assert.ok(!opensAccess({ 'switch.switch': 'on' }));
+});

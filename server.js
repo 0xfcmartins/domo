@@ -2,6 +2,7 @@ const http = require('http');
 const fs = require('fs');
 const crypto = require('crypto');
 const path = require('path');
+const zlib = require('zlib');
 
 // .env (se existir): não substitui variáveis já definidas (no Docker vêm do env_file)
 try {
@@ -10,11 +11,12 @@ try {
     if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2');
   });
 } catch { /* sem .env */ }
+const { StSessionLog } = require('./lib/stsessions');
 const { HomeAssistant, entityToDevice, deviceToService, suggestType, laundryFromPower } = require('./lib/ha');
 const { writeJsonAtomic, readJsonSafe } = require('./lib/atomic');
 const { backupConfig } = require('./lib/backup');
 const { Auth, parseCookies } = require('./lib/auth');
-const { SmartThingsWeb, stToDevice, stCommandFor, stDetails, stCheckCommand } = require('./lib/stweb');
+const { SmartThingsWeb, stToDevice, stCommandFor, stDetails, stCheckCommand, opensAccess } = require('./lib/stweb');
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -115,13 +117,13 @@ const SETTINGS_PATH = path.join(CONFIG_DIR, 'settings.json');
 const SETTINGS_DEFAULTS = {
   roof: false, labels: true, petLabels: true, petModels: true,
   cardEnergy: true, cardClimate: true, cardScenes: true, planned: true,
-  weatherPill: true, idleMin: 2, tabletAo: true, tabletQuality: 'auto',
+  weatherPill: true, idleMin: 2, natal: 'auto', tabletAo: true, tabletQuality: 'auto',
   wxSim: 'auto',
   stOnly: false,           // teste: o tablet mostra só os aparelhos lidos da SmartThings
   quickKeys: null          // null = usar "quick" do devices.json; lista = escolha feita no tablet (3 toques)
 };
 // idleMin em minutos: 0,25 = 15 s, 0,5 = 30 s (1/3/10 ficam aceites por compatibilidade)
-const SETTINGS_ALLOWED = { idleMin: [0, 0.25, 0.5, 1, 2, 3, 5, 10], tabletQuality: ['auto', 'low', 'high'], wxSim: ['auto', 'sun', 'cloud', 'rain', 'storm', 'snow', 'fog'] };
+const SETTINGS_ALLOWED = { idleMin: [0, 0.25, 0.5, 1, 2, 3, 5, 10], tabletQuality: ['auto', 'low', 'high'], natal: ['auto', 'on', 'off'], wxSim: ['auto', 'sun', 'cloud', 'rain', 'storm', 'snow', 'fog'] };
 function cleanSettings(input) {
   const out = {};
   for (const [k, def] of Object.entries(SETTINGS_DEFAULTS)) {
@@ -142,7 +144,9 @@ store.settings = (() => {
 })();
 const sseClients = new Set();
 const SSE_MAX = 20;
-setInterval(() => { for (const r of sseClients) r.write(': ping\n\n'); }, 25000).unref();   // mantém a ligação viva atrás de proxies
+// sinal de vida: mantém a ligação viva atrás de proxies e deixa o tablet detetar uma ligação morta
+// (Wi-Fi adormecido) — é um evento nomeado porque o browser não mostra comentários SSE ao JavaScript
+setInterval(() => { for (const r of sseClients) r.write('event: ping\ndata: 1\n\n'); }, 25000).unref();
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -157,6 +161,44 @@ const MIME_TYPES = {
   '.svg': 'image/svg+xml',
   '.woff2': 'font/woff2'
 };
+
+// Ficheiros estáticos: ETag (recarregar só descarrega o que mudou) e gzip, guardado em memória
+const COMPRESSIBLE = new Set(['.html', '.css', '.js', '.json', '.webmanifest', '.svg', '.gltf']);
+const gzipCache = new Map();                     // caminho → { etag, body }
+function sendStatic(req, res, url, filePath, stats) {
+  const ext = path.extname(filePath).toLowerCase();
+  const etag = `W/"${stats.size.toString(16)}-${Math.floor(stats.mtimeMs).toString(16)}"`;
+  const headers = {
+    'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+    // three.js local (versão fixa) fica em cache no tablet; o resto revalida sempre
+    'Cache-Control': url.pathname.startsWith('/vendor/') ? 'public, max-age=604800, immutable' : 'no-cache',
+    ETag: etag
+  };
+  if (COMPRESSIBLE.has(ext)) headers.Vary = 'Accept-Encoding';
+  if (req.headers['if-none-match'] === etag) {
+    res.writeHead(304, headers);
+    return res.end();
+  }
+  const stream = () => {
+    res.writeHead(200, headers);
+    fs.createReadStream(filePath).on('error', () => res.destroy()).pipe(res);
+  };
+  if (!COMPRESSIBLE.has(ext) || !/\bgzip\b/.test(req.headers['accept-encoding'] || '')) return stream();
+  const send = body => {
+    res.writeHead(200, { ...headers, 'Content-Encoding': 'gzip', 'Content-Length': body.length });
+    res.end(body);
+  };
+  const hit = gzipCache.get(filePath);
+  if (hit?.etag === etag) return send(hit.body);
+  fs.readFile(filePath, (err, raw) => {
+    if (err) return stream();
+    zlib.gzip(raw, (zErr, body) => {
+      if (zErr) return stream();
+      gzipCache.set(filePath, { etag, body });
+      send(body);
+    });
+  });
+}
 
 // Meteorologia IPMA — previsão diária por local (globalIdLocal 1131200 = Porto, o mais próximo de Valongo)
 const IPMA_LOCAL = process.env.IPMA_LOCAL || '1131200';
@@ -340,6 +382,7 @@ async function pushStToHa(force = false) {
 }
 stweb.on('connected', () => { logEvent('st', `SmartThings web ligada (${stweb.devices.size} aparelhos)`); broadcastSoon(); pushStToHa(true); });
 stweb.on('disconnected', err => { logEvent('st', `SmartThings web: ${err.message}`); broadcastSoon(); });
+new StSessionLog({ stweb, logPath: path.join(CONFIG_DIR, 'st-sessions.log'), statePath: path.join(CONFIG_DIR, 'st-sessions.state.json') }).start();
 stweb.start();
 
 async function dispatchHardwareCommand(id, dev) {
@@ -428,6 +471,8 @@ async function handle(req, res) {
   res.setHeader('Content-Security-Policy', CSP);
   if (!hostAllowed(req.headers.host)) { res.writeHead(421, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('Host não autorizado (define ALLOWED_HOSTS no .env se usas outro nome)'); }
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  // o editor de posições é embutido no /admin (mesma origem); o resto não pode ser embutido
+  if (url.pathname === '/' && url.searchParams.has('posicionar')) res.setHeader('Content-Security-Policy', CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'"));
 
   // Quem é este ecrã? O PC do servidor (localhost) é de confiança; os outros têm de estar emparelhados
   req.device = (process.env.TRUST_LOOPBACK !== '0' && isLoopback(req)) ? LOCAL_DEVICE : auth.verify(parseCookies(req.headers.cookie).domo);
@@ -587,7 +632,10 @@ async function handle(req, res) {
     else {
       const n = ['x', 'y', 'z'].map(c => Number(b[c]));
       if (!['1', '2', '3'].includes(String(b.floor)) || n.some(v => !Number.isFinite(v) || Math.abs(v) > 60)) return send(400, { error: 'posição inválida' });
+      const ry = Number(b.ry || 0);                             // rotação da peça, em graus
+      if (!Number.isFinite(ry)) return send(400, { error: 'posição inválida' });
       local.pins[b.key] = { floor: String(b.floor), x: +n[0].toFixed(2), y: +n[1].toFixed(2), z: +n[2].toFixed(2) };
+      if (Math.round(ry) % 360) local.pins[b.key].ry = ((Math.round(ry) % 360) + 360) % 360;
     }
     saveLocal();
     refreshLinks();
@@ -603,6 +651,10 @@ async function handle(req, res) {
     const sc = want && (stweb.scenes || []).find(x => x.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim() === want);
     const send = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
     if (!sc) return send(404, { error: 'Cena não encontrada na SmartThings', detail: stweb.connected ? 'cria uma cena com este nome na app' : 'SmartThings web desligada' });
+    const links = stLinks();
+    if (!req.device.secure && sc.devices.some(id => needsSecure(store.devices[links.get(id)]) || opensAccess(stweb.devices.get(id)?.caps))) {
+      return send(403, { error: 'Sem permissão', detail: 'esta cena mexe na porta ou no portão: este ecrã não a pode correr' });
+    }
     try {
       await stweb.runScene(sc.id);
       logEvent('st', `cena «${sc.name}» executada`);
@@ -683,12 +735,7 @@ async function handle(req, res) {
       res.writeHead(404);
       return res.end('Not found');
     }
-    const ext = path.extname(filePath).toLowerCase();
-    const headers = { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' };
-    // three.js local (versão fixa) fica em cache no tablet; o resto revalida sempre
-    headers['Cache-Control'] = url.pathname.startsWith('/vendor/') ? 'public, max-age=604800, immutable' : 'no-cache';
-    res.writeHead(200, headers);
-    fs.createReadStream(filePath).pipe(res);
+    sendStatic(req, res, url, filePath, stats);
   });
 }
 

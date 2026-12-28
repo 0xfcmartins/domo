@@ -33,3 +33,4 @@ config/auth.json
 config/*.bak
 config/*.corrupt-*
 config/backups/
+config/st-sessions.state.json

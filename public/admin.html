@@ -16,6 +16,7 @@
     <nav id="nav">
       <button data-view="overview" class="active">Visão geral</button>
       <button data-view="devices">Dispositivos</button>
+      <button data-view="position">Posições no 3D</button>
       <button data-view="energy">Energia</button>
       <button data-view="pets">Animais</button>
       <button data-view="ha">Home Assistant</button>
@@ -47,6 +48,11 @@
         <div class="card"><h2>Atenção</h2><ul id="ov-alerts" class="list"></ul></div>
         <div class="card"><h2>Meteorologia</h2><div id="ov-weather" class="muted">a carregar…</div></div>
       </div>
+    </section>
+
+    <!-- POSIÇÕES -->
+    <section id="v-position" class="view" hidden>
+      <iframe id="position-frame" title="Editor de posições no 3D"></iframe>
     </section>
 
     <!-- DISPOSITIVOS -->
