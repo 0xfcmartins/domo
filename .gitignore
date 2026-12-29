@@ -34,3 +34,6 @@ config/*.bak
 config/*.corrupt-*
 config/backups/
 config/st-sessions.state.json
+config/st-renew.state.json
+config/energy-history.json*
+config/energy-estimates.json

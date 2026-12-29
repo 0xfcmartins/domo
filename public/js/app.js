@@ -24,6 +24,17 @@ let showRoof = false;
 let backendOnline = false;
 // faixa "sem ligação": só depois de uns segundos, para os soluços do SSE não a fazerem piscar
 var offlineTimer = null;
+// aviso quando a sessão da SmartThings cai: os aparelhos dela deixam de responder
+function stNotice() {
+  const st = state.st;
+  let el = document.getElementById('st-banner');
+  if (!backendOnline || !st?.expired) { el?.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'st-banner'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+  el.textContent = st.renew === 'a renovar' ? 'SmartThings: a renovar a sessão…'
+    : st.renew === 'espera' ? 'SmartThings desligada: volta a tentar mais tarde'
+    : 'SmartThings precisa que inicies sessão no PC';
+}
+
 function setOnline(on) {
   backendOnline = on;
   if (on) {
@@ -446,6 +457,7 @@ async function syncBackend() {
     setOnline(true);
     applyRemoteSettings(state.settings);
     onlyFromSmartThings(state);
+    holdPending(state);
     reapplyEnergySim();
     updateAll();
 
@@ -478,6 +490,7 @@ function openEvents() {
     laundryNotices(prev, state);
     applyRemoteSettings(state.settings);
     onlyFromSmartThings(state);
+    holdPending(state);
     reapplyEnergySim();
     updateAll();
   };
@@ -541,6 +554,31 @@ function setDeviceState(dev, on) {
 // Muda já no ecrã e confirma com o servidor. Resolve true (aceite), false (sem controlo, recusado ou
 // sem resposta: o ecrã volta atrás) ou 'local' (sem servidor, só demonstração)
 const sending = new Set();                        // aparelhos com um pedido em curso (a TV demora até 40 s a acordar)
+// Estado pedido e ainda não confirmado: fica por cima das leituras durante o pedido e mais SETTLE_MS,
+// para uma leitura antiga não fazer o botão saltar para trás. No fim vale o que o aparelho disser.
+const SETTLE_MS = 15000;
+const pending = new Map();                        // aparelho -> { want, real, timer }
+function holdPending(st) {
+  pending.forEach((p, key) => {
+    const d = st.devices?.[key];
+    if (!d || d.offline) return;
+    p.real = d.state;
+    d.state = p.want;
+  });
+}
+function dropPending(key) { clearTimeout(pending.get(key)?.timer); pending.delete(key); }
+function settlePending(key) {
+  const p = pending.get(key);
+  if (!p) return;
+  p.timer = setTimeout(() => {
+    pending.delete(key);
+    const d = state.devices[key];
+    if (!d || p.real === p.want) return;
+    setDeviceState(d, p.real);
+    updateAll();
+    toast(`${d.name}: o aparelho indica ${d.state ? 'ligado' : 'desligado'}`, 'i-wifi');   // pode ter falhado, demorado ou alguém mexeu
+  }, SETTLE_MS);
+}
 function toggleDevice(key) {
   const dev = state.devices[key];
   if (!canControl(dev)) { if (dev) toast(`${dev.name}: sem controlo`, 'i-wifi', true); return Promise.resolve(false); }
@@ -548,9 +586,11 @@ function toggleDevice(key) {
   const want = !dev.state;
   if (!backendOnline && !DEMO) { toast('Sem ligação ao servidor: nada foi enviado', 'i-wifi', true); return Promise.resolve(false); }   // sem servidor não se finge o comando
   setDeviceState(dev, want);
-  updateAll();
-  if (!backendOnline) return Promise.resolve('local');
+  if (!backendOnline) { updateAll(); return Promise.resolve('local'); }
+  dropPending(key);
+  if (dev.type !== 'laundry') pending.set(key, { want, real: !want });
   sending.add(key);
+  updateAll();
   const slow = setTimeout(() => { if (sending.has(key)) toast(`${dev.name}: a enviar… pode demorar`, 'i-wifi'); }, 3000);
   return fetch(`/api/device/${key}`, {
     method: 'POST',
@@ -558,9 +598,11 @@ function toggleDevice(key) {
     body: JSON.stringify({ state: want })
   }).then(async r => (r.ok ? { ok: true } : { ok: false, ...(await r.json().catch(() => ({}))) }), () => ({ ok: false, detail: 'sem ligação ao servidor' })).then(({ ok, error, detail }) => {
     const cur = state.devices[key];             // o SSE pode ter trocado o objeto entretanto
-    if (!ok && cur && cur.state === want) { setDeviceState(cur, !want); updateAll(); }
+    if (!ok) { dropPending(key); if (cur && cur.state === want) setDeviceState(cur, !want); }
+    else settlePending(key);
     if (!ok) toast(`${dev.name}: ${detail || error || 'o comando falhou'}`, 'i-wifi', true);
     clearTimeout(slow); sending.delete(key);
+    updateAll();
     return ok;
   });
 }
@@ -1089,7 +1131,7 @@ const CTL_LABEL = {
   blind: d => (d.state ? 'Fechar' : 'Abrir'),
   lock: d => (d.state ? 'Destrancar' : 'Trancar'),
   charger: d => (d.state ? 'Pausar' : 'Retomar'),
-  vacuum: d => (d.state ? 'Para a base' : 'Aspirar'),
+  vacuum: d => (d.state ? 'Para a base' : 'Limpar'),
   laundry: d => (d.phase === 'paused' ? 'Retomar' : ['idle', 'done'].includes(d.phase) ? 'Iniciar' : 'Pausar')
 };
 function setDevice(key, want) {
@@ -1102,12 +1144,13 @@ function deviceTile(key, d) {
   tile.setAttribute('role', 'button');
   tile.tabIndex = 0;
   const ctl = canControl(d);
+  tile.dataset.key = key;
   tile.className = `dev-tile t-${d.type} ${d.offline ? 'offline' : ''} ${d.planned ? 'planned' : ''}`;
   let top = '';
   let bottom = '';
   if (d.planned) top = '<span class="dev-badge">Planeado</span>';
   else if (!d.link && !DEMO) top = '<span class="dev-badge warn">Sem ligação</span>';
-  else if (TOGGLE_TYPES.has(d.type) && ctl) top = '<button class="toggle ctl-toggle" aria-label="Ligar/desligar"></button>';
+  else if (TOGGLE_TYPES.has(d.type) && ctl) top = '<button class="ctl-toggle" aria-label="Ligar/desligar"><svg><use href="#i-power"/></svg></button>';
   else if (d.type === 'camera') bottom = '<button class="ctl-pill" data-act="view"><svg><use href="#i-cam"/></svg>Ver</button>';
   else if (d.type === 'laundry') bottom = `${ctl ? '<button class="ctl-pill" data-act="main"><span class="ctl-txt"></span></button>' : ''}<button class="ctl-pill" data-act="st"><svg><use href="#i-arrow"/></svg>Abrir SmartThings</button>`;
   else if (d.type === 'curtain' && ctl) bottom = '<div class="ctl-seg"><button data-act="open">Abrir</button><button data-act="close">Fechar</button></div>';
@@ -1279,9 +1322,10 @@ function quickMeta(d) {
 }
 // O aviso só sai depois de o servidor aceitar o pedido (e diz que foi enviado, ver QUICK_DONE)
 async function quickAction(key) {
+  const want = !state.devices[key]?.state;
   const res = await toggleDevice(key);
-  const d = state.devices[key];
   if (res === false || res === null) return;   // toggleDevice já disse o porquê
+  const d = { ...state.devices[key], state: want };   // o aviso diz o que foi pedido, não a última leitura
   const [msg, icon] = QUICK_DONE[d.type]?.(d) ?? [`${d.name}: ${d.state ? 'ligado' : 'desligado'}`, 'i-check'];
   toast(res === 'local' ? `${msg} · sem servidor` : msg, icon);
 }
@@ -1455,7 +1499,7 @@ function updateAll() {
   // sem inversor ligado o solar é 0 (ainda não há painéis a medir), não um valor de exemplo
   e.solarKw = solar && (solar.link || energySim) && solar.genW != null && !solar.offline ? solar.genW / 1000 : 0;
   let loadW = 0;                                     // soma do que os dispositivos medem (sem base inventada)
-  devs.forEach(([, d]) => { if (!d.planned && !d.offline) loadW += d.powerW || 0; });
+  devs.forEach(([, d]) => { if (!d.planned && !d.offline && d.state !== false) loadW += d.powerW || 0; });   // desligado: a última potência lida é antiga
   if (energySim) loadW = Math.round(energySim.snap.loadW);
   const onFloor = ([, d]) => activeFloor === 'all' || d.floor === activeFloor;
   const real = devs.filter(([, d]) => !d.planned).filter(onFloor).sort((a, b) => (a[1].offline ? 1 : 0) - (b[1].offline ? 1 : 0));   // offline vai para o fim
@@ -1499,6 +1543,10 @@ function updateAll() {
   document.body.classList.toggle('no-climate', !anyAC && state.climate.indoorTemp == null);   // sem sensor nem AC o cartão do clima só tem traços
   document.querySelector('.zone-card').classList.toggle('planned', acPlanned);
   const car = state.devices.wallbox_eqe;
+  document.getElementById('solar-seg').hidden = !(energySim || solar?.link);
+  document.getElementById('cost-seg').hidden = !(state.cost && !energySim);
+  if (state.cost) document.getElementById('cost-today').textContent = fmtEur(state.cost.today.eur);
+  if (!energySim && document.body.classList.contains('energy-open')) renderCost();
   document.getElementById('car-seg').hidden = !(car?.state && !car.offline);
   if (car) document.getElementById('car-kw').textContent = kw(car.powerW || 0);
   document.getElementById('dev-count').textContent = `${shown}`;
@@ -1507,10 +1555,12 @@ function updateAll() {
   document.getElementById('load-w').textContent = measured ? `${loadW} W` : '—';
   document.getElementById('solar-kw').textContent = e.solarKw == null ? '—' : kw(e.solarKw * 1000);
   document.getElementById('conn-status').classList.toggle('offline', !backendOnline);
+  stNotice();
   applyPins();
   pinEditUI();
   updateLabelContent();
   requestRender();
+  document.querySelectorAll('.dev-tile[data-key], .quick[data-key]').forEach(b => b.classList.toggle('sending', sending.has(b.dataset.key)));
 }
 
 // ---------------------------------------------------------------------------
@@ -2172,6 +2222,7 @@ function updateAmbientText() {
 }
 function enterAmbient() {
   if (ambient || PHONE || EDIT_PINS) return;        // sem modo ambiente no telemóvel nem no editor
+  if (sending.size || sheetSending.size) return resetIdle();   // não tapar o ecrã com um comando a meio
   closeEnergy();
   closePets();
   if (sheetKey) closeSheet();
@@ -2205,6 +2256,8 @@ function resetIdle() {
   const ms = qs.get('idle') ? IDLE_MS : typeof settings !== 'undefined' ? settings.idleMin * 60000 : IDLE_MS;
   if (ms > 0) idleTimer = setTimeout(enterAmbient, ms);
 }
+// a app quiosque acorda o ecrã e avisa: sai do modo ambiente, para o primeiro toque já agir
+window.addEventListener('domo-wake', () => { exitAmbient(); resetIdle(); });
 window.addEventListener('pointerdown', (e) => {
   if (e.isPrimary) { wakeTap = false; swallowClick = false; }
   if (ambient) {
@@ -2410,13 +2463,54 @@ function renderTip(snap, t) {
 function renderEnergyView() {
   document.getElementById('energy-view').classList.toggle('no-data', !energySim);
   document.getElementById('ev-sim-chip').hidden = !energySim;
-  if (!energySim) return;
+  if (!energySim) return renderCost();
   const t = soFar(energySim.profile, energySim.snap.idx);
   renderFlow(energySim.snap);
   renderKpis(t);
   renderChart();
   renderSplit(t);
   renderTip(energySim.snap, t);
+}
+const fmtKwh2 = k => k.toFixed(k < 10 ? 2 : 1).replace('.', ',');
+const fmtPrice = v => `${v.toFixed(3).replace('.', ',')} €/kWh`;
+// Custos do que é medido (ver lib/energylog.js). Não é a fatura: faltam os aparelhos que não medem.
+function renderCost() {
+  const c = state.cost, el = document.getElementById('ev-real');
+  if (!c) { el.innerHTML = '<p class="glass card">Sem dados do servidor.</p>'; return; }
+  const day = d => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+  const max = Math.max(0.01, ...c.days.map(d => d.eur));
+  const bars = c.days.map(d => `<div class="cost-day" title="${day(d.day)}: ${fmtEur(d.eur)}">
+      <span class="cost-val">${d.eur >= 0.005 ? d.eur.toFixed(2).replace('.', ',') : ''}</span>
+      <span class="cost-bar"><i class="fora" style="height:${(d.eur - d.eurVazio) / max * 100}%"></i><i class="vazio" style="height:${d.eurVazio / max * 100}%"></i></span>
+      <span class="cost-lbl">${d.day.slice(8, 10)}</span></div>`).join('');
+  const rows = Object.entries(c.month.devices).sort((a, b) => b[1].eur - a[1].eur).map(([k, m]) => {
+    const t = c.today.devices[k];
+    return `<tr><td>${esc(c.names[k])}</td><td>${t ? fmtEur(t.eur) : '—'}</td><td>${fmtKwh2(m.kwh)} kWh</td><td><b>${fmtEur(m.eur)}</b></td></tr>`;
+  }).join('');
+  const e = c.estimate;
+  const estimate = !e ? '' : `<article class="glass card cost-est">
+      <div class="ev-card-head"><span>Casa inteira, por mês <em>estimado</em></span><span class="muted">≈ ${Math.round(e.total)} €</span></div>
+      <table class="cost-table">${e.items.map(i => `<tr><td>${esc(i.name)}<small>${esc(i.note)}</small></td><td>≈ ${Math.round(i.kwh)} kWh</td><td><b>≈ ${fmtEur(i.eur)}</b></td></tr>`).join('')}
+        <tr><td>Potência contratada<small>fixo</small></td><td></td><td><b>${fmtEur(e.fixed)}</b></td></tr></table>
+      <p class="cost-note">Valores típicos, não medidos. Energia ≈ ${Math.round(e.kwh)} kWh ao preço médio de ${fmtPrice(e.price)}. Não somar ao medido.</p>
+    </article>`;
+  el.innerHTML = `
+    <div class="cost-kpis">
+      <article class="glass card"><small>Hoje</small><b>${fmtEur(c.today.eur)}</b><span>${fmtKwh2(c.today.kwh)} kWh · ${fmtKwh2(c.today.kwhVazio)} em vazio</span></article>
+      <article class="glass card"><small>Este mês (registado)</small><b>${fmtEur(c.month.eur)}</b><span>${c.projection == null ? 'estimativa do mês após 7 dias completos' : `estimativa do mês: ${fmtEur(c.projection)}`}</span></article>
+      <article class="glass card"><small>Agora: ${c.period.vazio ? 'vazio' : 'fora de vazio'}</small><b>${fmtPrice(c.period.price)}</b><span>${c.period.vazio ? `fora de vazio às ${c.period.until}h` : `vazio (mais barato) às ${c.period.until}h`}</span></article>
+      <article class="glass card"><small>Potência contratada</small><b>${fmtEur(c.fixed.month)}</b><span>por mês · ${fmtEur(c.fixed.day)}/dia</span></article>
+    </div>
+    <article class="glass card">
+      <div class="ev-card-head"><span>Custo por dia · 14 dias</span><span class="cost-legend"><i class="fora"></i>fora de vazio <i class="vazio"></i>vazio</span></div>
+      <div class="cost-chart">${bars}</div>
+    </article>
+    <article class="glass card">
+      <div class="ev-card-head"><span>Por aparelho</span><span class="muted">hoje · mês</span></div>
+      ${rows ? `<table class="cost-table">${rows}</table>` : '<p class="muted">A recolher dados. Aparece quando um aparelho gastar energia.</p>'}
+    </article>
+    <p class="cost-note">Só o que é medido (${c.measured.map(esc).join(', ') || 'nenhum aparelho'}), desde ${c.since ? day(c.since) : 'hoje'}. Não é a fatura da casa. Preços com IVA, sem descontos nem taxas fixas.</p>
+    ${estimate}`;
 }
 function openEnergy() {
   document.body.classList.add('energy-open');
@@ -2428,7 +2522,7 @@ function closeEnergy() {
   document.getElementById('energy-view').hidden = true;
   requestRender();
 }
-document.getElementById('energy-open').addEventListener('click', () => { if (OPERATOR) openEnergy(); });
+document.getElementById('energy-open').addEventListener('click', openEnergy);
 document.getElementById('energy-close').addEventListener('click', closeEnergy);
 document.querySelectorAll('.floor-btn').forEach(b => b.addEventListener('click', closeEnergy));
 document.querySelectorAll('#ev-range button').forEach(b => b.addEventListener('click', () => {
@@ -3850,44 +3944,7 @@ function sheetReadings(d) {
   const meta = deviceMetaBase(d).toLowerCase();
   return (d.st?.readings || []).filter(r => !(typeof r.value === 'string' && meta.includes(r.value.toLowerCase())));
 }
-const hasSheet = d => !!d?.st;                          // aparelhos da SmartThings: leituras, controlos e histórico
-var sheetHist = {};                                     // key -> { items, at } (histórico de atividade)
-var sheetHistMore = false;
-var sheetHistTimer = null;
-function fetchHist(key, force) {
-  const c = sheetHist[key];
-  if (!force && c && Date.now() - c.at < 15000) return;
-  fetch(`/api/device/${key}/history`).then(r => (r.ok ? r.json() : Promise.reject())).then(j => {
-    sheetHist[key] = { items: j.items || [], at: Date.now() };
-    if (sheetKey === key) paintHist();
-  }).catch(() => { if (!sheetHist[key]) sheetHist[key] = { items: [], at: Date.now(), err: true }; if (sheetKey === key) paintHist(); });
-}
-function histDay(t) {
-  const d = new Date(t), n = new Date();
-  const ymd = x => x.getFullYear() * 10000 + x.getMonth() * 100 + x.getDate();
-  if (ymd(d) === ymd(n)) return 'Hoje';
-  const y = new Date(n); y.setDate(n.getDate() - 1);
-  if (ymd(d) === ymd(y)) return 'Ontem';
-  return d.toLocaleDateString('pt-PT', { day: '2-digit', month: '2-digit' });
-}
-function paintHist() {
-  const el = document.getElementById('ds-hist');
-  if (!el || !sheetKey) return;
-  const c = sheetHist[sheetKey];
-  if (!c) { el.innerHTML = '<div class="ds-hist-h">Atividade</div><p class="ds-hist-empty">A carregar…</p>'; return; }
-  if (!c.items.length) { el.innerHTML = `<div class="ds-hist-h">Atividade</div><p class="ds-hist-empty">${c.err ? 'Histórico indisponível' : 'Sem atividade recente'}</p>`; return; }
-  const items = c.items.slice(0, sheetHistMore ? 30 : 5);
-  let last = '';
-  const rows = items.map(it => {
-    const day = histDay(it.at);
-    const head = day !== last ? `<div class="ds-hist-day">${day}</div>` : '';
-    last = day;
-    return `${head}<div class="ds-hist-row"><span>${esc(it.text)}</span><time>${new Date(it.at).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}</time></div>`;
-  }).join('');
-  const more = c.items.length > 5 ? `<button class="ds-hist-more">${sheetHistMore ? 'Ver menos' : 'Ver mais'}</button>` : '';
-  el.innerHTML = `<div class="ds-hist-h">Atividade</div>${rows}${more}`;
-  el.querySelector('.ds-hist-more')?.addEventListener('click', () => { sheetHistMore = !sheetHistMore; paintHist(); document.getElementById('dev-sheet')._sz = null; placeSheet(); });
-}
+const hasSheet = d => !!d?.st;                          // aparelhos da SmartThings: leituras e controlos
 var sheetKey = null;   // var: updateAll pode correr antes de chegar aqui
 var sheetSig = '';
 var sheetDrag = false;                                // enquanto se arrasta um controlo, o SSE não o redesenha
@@ -3898,8 +3955,6 @@ window.addEventListener('resize', () => { document.getElementById('dev-sheet')._
 function openSheet(key) {
   sheetKey = key;
   sheetSig = '';
-  sheetHistMore = false;
-  fetchHist(key);
   document.getElementById('dev-sheet').hidden = false;
   closePets?.();
   renderSheet();
@@ -3928,15 +3983,17 @@ function placeSheet() {
   }
   if (!el._sz) el._sz = [el.offsetWidth, el.offsetHeight];   // medido uma vez por conteúdo, não a cada frame
   const [sw, sh] = el._sz;
+  const floorY = PHONE || ambient ? freeRect.b : freeRect.b - 30;   // topo do cartão de baixo
   let x;
   let y;
   if (a) {
     x = THREE.MathUtils.clamp(a.x - sw / 2, freeRect.l + 8, freeRect.r - sw - 8);
     y = a.y - sh - 46;
-    if (y < freeRect.t + 8) y = Math.min(a.y + 46, freeRect.b - sh - 8);
+    if (y < freeRect.t + 8) y = a.y + 46;
+    y = Math.min(y, floorY - sh - 8);
   } else {
     x = (freeRect.l + freeRect.r - sw) / 2;
-    y = (freeRect.t + freeRect.b - sh) / 2;
+    y = (freeRect.t + floorY - sh) / 2;
   }
   y = Math.max(y, freeRect.t + 8);
   el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
@@ -3951,62 +4008,119 @@ function placeSheet() {
     sheetLink.dot.setAttribute('cx', a.x.toFixed(1)); sheetLink.dot.setAttribute('cy', a.y.toFixed(1));
   }
 }
+// consumo e custo de hoje deste aparelho (só os que medem)
+function paintSheetCost() {
+  const el = document.getElementById('ds-cost');
+  if (!el) return;
+  const v = state.cost?.today?.devices?.[sheetKey];
+  el.hidden = !(v?.kwh > 0.001);
+  if (!el.hidden) el.innerHTML = `Hoje <b>${fmtKwh2(v.kwh)} kWh</b> · <b>${fmtEur(v.eur)}</b>`;
+}
+// os modos do Roborock vêm combinados ("Auto, Vacuum and Mop"): mostram-se como duas escolhas, potência e função
+const MODE_SHORT = { 'só aspirar': 'Aspirar', 'só lavar': 'Lavar', 'aspirar e lavar': 'Ambos' };
+function splitModes(c) {
+  if (c.kind !== 'select' || c.cap !== 'mode' || !c.options.every(([o, l]) => o.split(', ').length === 2 && String(l).split(' · ').length === 2)) return null;
+  return ['Potência', 'Função'].map((label, part) => ({ label, options: [...new Map(c.options.map(([o, l]) => [o.split(', ')[part], l.split(' · ')[part]]))] }));
+}
+
 function renderSheet() {
   if (!sheetKey) return;
   const d = state.devices[sheetKey];
   if (!d || !hasSheet(d)) return closeSheet();
-  const sig = JSON.stringify([d.st, d.offline, d.state]);
+  paintSheetCost();
+  document.getElementById('dev-sheet').classList.toggle('busy', sheetSending.has(sheetKey));
+  // só depois de enviado é que uma leitura igual confirma (antes disso pode ser a leitura antiga)
+  d.st.controls.forEach(c => { const w = wanted(sheetKey, c.cap); if (w?.sent && w.value === c.value) dropWant(sheetKey, c.cap); });
+  const sig = JSON.stringify([d.st, d.offline, d.state, d.st.controls.map(c => wanted(sheetKey, c.cap)?.value)]);
   if (sig === sheetSig || sheetDrag) return;
   sheetSig = sig;
-  clearTimeout(sheetHistTimer);                                   // o estado mudou: o histórico ganha uma linha nova
-  const hk = sheetKey; sheetHistTimer = setTimeout(() => { if (sheetKey === hk) fetchHist(hk, true); }, 2500);
   document.getElementById('ds-ic').setAttribute('href', `#${deviceIcon(sheetKey, d)}`);
   document.getElementById('ds-name').textContent = d.name;
   document.getElementById('ds-sub').textContent = deviceMetaBase(d);
   const reads = sheetReadings(d).map(r => `<span class="ds-chip">${esc(r.label)} <b>${esc(fmtNum(r.value))}${r.unit ? ` ${esc(r.unit)}` : ''}</b></span>`).join('');
   const ctl = d.st.controls.map((c, i) => {
+    const split = splitModes(c);
+    if (split) return split.map((row, part) => `<div class="ds-ctl"><div class="ds-ctl-head"><span>${row.label}</span></div><div class="ds-modes">${row.options.map(([o, l]) => `<button data-i="${i}" data-part="${part}" data-mode="${esc(o)}" class="${o === String(wanted(sheetKey, c.cap)?.value ?? c.value).split(', ')[part] ? 'on' : ''}">${esc(MODE_SHORT[l] ?? l)}</button>`).join('')}</div></div>`).join('');
     if (c.kind === 'slider') {
-      return `<div class="ds-ctl"><div class="ds-ctl-head"><span>${esc(c.label)}</span><b data-out="${i}">${esc(fmtNum(c.value))} ${esc(c.unit)}</b></div>
-        <input type="range" class="${c.cap === 'colorTemperature' ? 'ct' : ''}" data-i="${i}" min="${c.min}" max="${c.max}" step="${c.step}" value="${c.value}"></div>`;
+      return `<div class="ds-ctl"><div class="ds-ctl-head"><span>${esc(c.label)}</span><b data-out="${i}">${esc(fmtNum(wanted(sheetKey, c.cap)?.value ?? c.value))} ${esc(c.unit)}</b></div>
+        <input type="range" class="${c.cap === 'colorTemperature' ? 'ct' : ''}" data-i="${i}" min="${c.min}" max="${c.max}" step="${c.step}" value="${wanted(sheetKey, c.cap)?.value ?? c.value}"></div>`;
     }
     if (c.kind === 'buttons') return `<div class="ds-ctl"><div class="ds-ctl-head"><span>${esc(c.label)}</span></div><div class="ds-seg">${c.options.map(([o, l]) => `<button data-i="${i}" data-cmd="${esc(o)}">${esc(l)}</button>`).join('')}</div></div>`;
     return `<div class="ds-ctl"><div class="ds-ctl-head"><span>${esc(c.label)}</span><b>${esc(c.valueLabel ?? c.value ?? '—')}</b></div><div class="ds-modes">${c.options.map(([o, l]) => `<button data-i="${i}" data-val="${esc(o)}" class="${o === c.value ? 'on' : ''}">${esc(l)}</button>`).join('')}</div></div>`;
   }).join('');
   const off = d.offline && d.st.controls.length ? '<p class="ds-note">Sem ligação — os controlos ficam ativos quando voltar a ligar.</p>' : '';
   const body = document.getElementById('ds-body');
-  body.innerHTML = `${reads ? `<div class="ds-chips">${reads}</div>` : ''}${off}${ctl ? `<div class="${d.offline ? 'ds-disabled' : ''}">${ctl}</div>` : ''}<div class="ds-hist" id="ds-hist"></div>`;
-  paintHist();
+  body.innerHTML = `${reads ? `<div class="ds-chips">${reads}</div>` : ''}${off}${ctl ? `<div class="${d.offline ? 'ds-disabled' : ''}">${ctl}</div>` : ''}<p class="ds-cost" id="ds-cost" hidden></p>`;
+  paintSheetCost();
   body.querySelectorAll('input[type=range]').forEach(inp => {
     const c = d.st.controls[inp.dataset.i];
     const out = body.querySelector(`[data-out="${inp.dataset.i}"]`);
     inp.addEventListener('pointerdown', () => { sheetDrag = true; });
     inp.addEventListener('input', () => { out.textContent = `${fmtNum(Number(inp.value))} ${c.unit}`; });
-    inp.addEventListener('change', () => { sheetDrag = false; sendSheet(c.cap, c.cmd, Number(inp.value)); });
+    inp.addEventListener('change', () => { sheetDrag = false; choose(sheetKey, c, Number(inp.value)); });
   });
   body.querySelectorAll('button[data-cmd]').forEach(b => b.addEventListener('click', () => sendSheet(d.st.controls[b.dataset.i].cap, b.dataset.cmd)));
   document.getElementById('dev-sheet')._sz = null;
   placeSheet();
+  body.querySelectorAll('button[data-mode]').forEach(b => b.addEventListener('click', () => {
+    const key = sheetKey;
+    const c = d.st.controls[b.dataset.i];
+    const want = String(wanted(key, c.cap)?.value ?? c.value).split(', ');
+    want[b.dataset.part] = b.dataset.mode;
+    // o aparelho só aceita combinações que anuncia: se esta não existir, fica a parte tocada com a primeira que a tenha
+    const all = c.options.map(([o]) => o);
+    const value = all.includes(want.join(', ')) ? want.join(', ') : all.find(o => o.split(', ')[b.dataset.part] === b.dataset.mode);
+    body.querySelectorAll(`button[data-mode][data-i="${b.dataset.i}"]`).forEach(x => x.classList.toggle('on', x.dataset.mode === value.split(', ')[x.dataset.part]));
+    choose(key, c, value, 600);                   // espera um instante: quem muda as duas filas envia um só comando
+  }));
   body.querySelectorAll('button[data-val]').forEach(b => b.addEventListener('click', () => {
     const c = d.st.controls[b.dataset.i];
     body.querySelectorAll(`button[data-i="${b.dataset.i}"]`).forEach(x => x.classList.toggle('on', x === b));
     sendSheet(c.cap, c.cmd, b.dataset.val);
   }));
 }
-async function sendSheet(capability, command, value) {
-  const key = sheetKey;
-  if (!key || !backendOnline) return toast('Sem ligação ao servidor', 'i-wifi', true);
-  const el = document.getElementById('dev-sheet');
-  el.classList.add('busy');
+const sheetSending = new Set();                   // fichas com um comando em curso
+const sheetWant = new Map();                      // 'aparelho|controlo' -> { value, sent, timer }: escolhido e por confirmar
+const wanted = (key, cap) => sheetWant.get(`${key}|${cap}`);
+function dropWant(key, cap) { clearTimeout(wanted(key, cap)?.timer); sheetWant.delete(`${key}|${cap}`); }
+function repaintSheet(key) { sheetSig = ''; if (sheetKey === key) renderSheet(); }
+function choose(key, c, value, delay = 0) {
+  dropWant(key, c.cap);
+  const w = { value, sent: false };
+  sheetWant.set(`${key}|${c.cap}`, w);
+  w.timer = setTimeout(async () => {
+    const ok = await sendSheet(c.cap, c.cmd, value, key);
+    if (wanted(key, c.cap) !== w) return;          // entretanto escolheu-se outra coisa
+    if (!ok) { dropWant(key, c.cap); return repaintSheet(key); }
+    w.sent = true;
+    w.timer = setTimeout(() => {
+      dropWant(key, c.cap);
+      const d = state.devices[key];
+      const now = d?.st?.controls.find(x => x.cap === c.cap);
+      if (now && now.value !== value) toast(`${d.name}: o aparelho indica ${now.valueLabel ?? `${now.value} ${now.unit || ''}`.trim()}`, 'i-wifi');
+      repaintSheet(key);
+    }, SETTLE_MS);
+    repaintSheet(key);
+  }, delay);
+}
+async function sendSheet(capability, command, value, key = sheetKey) {
+  const fail = msg => { toast(msg, 'i-wifi', true); sheetSig = ''; };   // o que ficou aceso sem ser enviado é repintado
+  if (!key) return false;
+  if (!backendOnline) { fail('Sem ligação ao servidor'); renderSheet(); return false; }
+  sheetSending.add(key);
+  if (sheetKey === key) renderSheet();
+  let ok = false;
   try {
     const r = await fetch(`/api/device/${key}/command`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ capability, command, value }) });
-    if (!r.ok) {
+    ok = r.ok;
+    if (!ok) {
       const j = await r.json().catch(() => ({}));
-      toast(`${state.devices[key]?.name}: ${j.detail || j.error || 'o comando falhou'}`, 'i-wifi', true);
-      sheetSig = '';
+      fail(`${state.devices[key]?.name}: ${j.detail || j.error || 'o comando falhou'}`);
     }
-  } catch { toast('Sem ligação ao servidor', 'i-wifi', true); }
-  el.classList.remove('busy');
-  renderSheet();
+  } catch { fail('Sem ligação ao servidor'); }
+  sheetSending.delete(key);
+  if (sheetKey) renderSheet();
+  return ok;
 }
 document.getElementById('ds-close').addEventListener('click', closeSheet);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });

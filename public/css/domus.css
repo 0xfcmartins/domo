@@ -680,8 +680,6 @@ body.low-power .glass {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
 }
 
-.dev-tile.active .toggle { background: var(--lime-2); }
-.dev-tile.active .toggle::after { transform: translateX(18px); }
 
 .dev-name { font-size: 0.86rem; font-weight: 500; line-height: 1.2; }
 .dev-meta { font-size: 0.72rem; color: var(--muted); margin-top: 2px; }
@@ -1441,7 +1439,6 @@ body.intro .topbar { opacity: 0; transform: translateY(-16px); }
    O tablet só tem controlo rápido; energia, animais, definições e planeados ficam no operador.
    ===================================================================== */
 html.tablet .energy-card,
-html.tablet #energy-view,
 html.tablet #pets-view,
 html.tablet #pets-open,
 html.tablet #settings-open,
@@ -1450,9 +1447,8 @@ html.tablet .zone-card.planned,
 html.tablet body.no-ac #climate-modes { display: none !important; }
 html.op .quick-card { display: none !important; }   /* no PC está tudo no painel do piso */
 
-/* resumo de energia: só leitura no tablet */
-html.tablet .eco-pill { cursor: default; pointer-events: none; }
-html.op .eco-pill::after { content: '›'; margin-left: 2px; color: var(--muted); font-size: 1.1rem; line-height: 1; }
+/* resumo de energia: abre o painel de custos */
+.eco-pill::after { content: '›'; margin-left: 2px; color: var(--muted); font-size: 1.1rem; line-height: 1; }
 
 /* pisos: alvos maiores para o dedo */
 html.tablet .seg { padding: 5px; }
@@ -1545,7 +1541,6 @@ html.tablet body.no-ac .comfort-card .chip-row { justify-content: center; }
   animation-delay: calc(var(--i, 0) * 35ms);
 }
 .dev-tile { user-select: none; -webkit-user-select: none; touch-action: manipulation; }
-.dev-tile .toggle::after { transition: transform 0.28s cubic-bezier(.3, 1.4, .5, 1); }
 .room-titles.swap { animation: fade-slide 0.4s cubic-bezier(.2, .8, .2, 1); }
 
 @keyframes rise-in {
@@ -1666,7 +1661,11 @@ body.hide-scenes .toast { bottom: calc(var(--edge) + 20px); }
    ===================================================================== */
 .dev-tile { position: relative; cursor: pointer; }
 .dev-badge.warn { background: rgba(241, 200, 122, 0.18); color: var(--amber); }
-button.ctl-toggle { padding: 0; border: 0; cursor: pointer; flex-shrink: 0; }
+/* botão de energia redondo nos cartões (aceso = ligado) */
+button.ctl-toggle { width: 40px; height: 40px; padding: 0; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 50%; background: rgba(255, 255, 255, 0.06); color: var(--muted); display: grid; place-items: center; cursor: pointer; flex-shrink: 0; transition: background 0.2s, color 0.2s, transform 0.12s; }
+button.ctl-toggle svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+button.ctl-toggle:active { transform: scale(0.92); }
+.dev-tile.active button.ctl-toggle { background: var(--lime); border-color: var(--lime); color: #23261f; }
 .dev-ctl { display: flex; gap: 6px; margin-top: 2px; }
 .ctl-pill {
   position: relative;
@@ -1736,9 +1735,27 @@ button.ctl-toggle { padding: 0; border: 0; cursor: pointer; flex-shrink: 0; }
 .set-row.set-wide .seg button { flex: 1 0 auto; }
 
 /* energia sem dados (sem ?sim=1 nem inversor/contador) */
-.ev-empty { display: none; margin: 8px 0 0; padding: 18px 20px; color: var(--muted, rgba(0,0,0,.6)); }
-.energy-view.no-data .ev-empty { display: block; }
+.ev-real { display: none; flex-direction: column; gap: 12px; }
+.energy-view.no-data .ev-real { display: flex; }
 .energy-view.no-data .ev-grid { display: none; }
+.ev-real > .card, .cost-kpis .card { padding: 14px 18px; flex: none; }
+.cost-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.cost-kpis small, .cost-kpis span { display: block; font-size: 0.74rem; color: var(--muted); }
+.cost-kpis b { display: block; font-size: 1.6rem; font-weight: 500; margin: 4px 0 2px; }
+.cost-chart { display: grid; grid-template-columns: repeat(14, 1fr); gap: 8px; height: 150px; }
+.cost-day { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; font-size: 0.68rem; color: var(--muted); }
+.cost-val { height: 1em; line-height: 1; }
+.cost-bar { flex: 1; width: 100%; max-width: 34px; display: flex; flex-direction: column; justify-content: flex-end; border-radius: 6px; overflow: hidden; background: rgba(255, 255, 255, 0.06); }
+.cost-bar i { display: block; }
+.cost-bar .fora, .cost-legend .fora { background: var(--amber); }
+.cost-bar .vazio, .cost-legend .vazio { background: var(--lime); }
+.cost-legend { font-size: 0.72rem; color: var(--muted); }
+.cost-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin: 0 4px 0 10px; }
+.cost-table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+.cost-table td { padding: 7px 0; border-top: 1px solid rgba(255, 255, 255, 0.08); text-align: right; }
+.cost-table td:first-child { text-align: left; }
+.cost-note { font-size: 0.74rem; color: rgba(255, 255, 255, 0.85); text-shadow: 0 1px 8px rgba(0, 0, 0, 0.5); margin: 0; }
+.ds-cost { margin: 10px 0 0; font-size: 0.82rem; color: var(--muted); }
 
 /* Ficha do aparelho */
 .dev-sheet {
@@ -1786,18 +1803,11 @@ body.low-power .dev-sheet { background: rgba(52, 48, 44, 0.97); }
 }
 .ds-seg button:active, .ds-modes button:active { background: var(--glass-3); }
 .ds-modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.ds-modes button { font-size: 0.7rem; padding: 6px 4px; line-height: 1.2; }
+.ds-modes button { line-height: 1.2; }
 .ds-modes button.on { background: var(--lime); color: #23261f; border-color: transparent; }
 .dev-sheet.busy .ds-ctl { opacity: 0.6; pointer-events: none; }
 .ds-note { font-size: 0.72rem; color: var(--amber); margin: 4px 0 8px; }
 .ds-disabled { opacity: 0.45; pointer-events: none; }
-.ds-hist { margin-top: 6px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, 0.06); }
-.ds-hist-h { font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
-.ds-hist-day { font-size: 0.68rem; color: var(--muted); margin: 8px 0 2px; }
-.ds-hist-row { display: flex; justify-content: space-between; gap: 10px; font-size: 0.8rem; padding: 4px 0; }
-.ds-hist-row time { color: var(--muted); font-variant-numeric: tabular-nums; flex-shrink: 0; }
-.ds-hist-empty { font-size: 0.76rem; color: var(--muted); margin: 4px 0 0; }
-.ds-hist-more { margin-top: 6px; background: none; border: 0; color: var(--lime-2); font: inherit; font-size: 0.74rem; padding: 6px 0; cursor: pointer; }
 .toast { z-index: 95; }   /* avisos por cima da ficha do aparelho */
 
 /* modo posicionar aparelhos no 3D (?posicionar) */
@@ -1810,7 +1820,7 @@ body.low-power .dev-sheet { background: rgba(52, 48, 44, 0.97); }
 
 /* emparelhar este ecrã (PIN da casa) */
 #pair-overlay { position: fixed; inset: 0; z-index: 300; display: grid; place-items: center; background: rgba(20, 17, 14, 0.9); backdrop-filter: blur(10px); }
-.pair-box { width: min(92vw, 380px); display: grid; gap: 12px; padding: 22px; border-radius: 22px; background: rgba(48, 42, 36, 0.96); border: 1px solid var(--line); color: #f7f5f2; }
+.pair-box { width: min(92vw, 380px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 22px; border-radius: 22px; background: rgba(48, 42, 36, 0.96); border: 1px solid var(--line); color: #f7f5f2; }
 .pair-box h2 { margin: 0; font-size: 1.2rem; }
 .pair-box p { margin: 0; font-size: 0.9rem; color: var(--muted); }
 .pair-box input, .pair-box select { padding: 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--glass-2); color: #f7f5f2; font: inherit; font-size: 16px; }
@@ -1826,7 +1836,7 @@ body.low-power .dev-sheet { background: rgba(52, 48, 44, 0.97); }
 .dev-empty b { color: var(--ink); font-weight: 600; font-size: 0.95rem; }
 .dev-empty span { font-size: 0.82rem; max-width: 30ch; }
 body.no-climate .comfort-card { display: none; }
-html.tablet .dev-meta, html.tablet .quick-meta, html.tablet .ds-chip, html.tablet .ds-title small, html.tablet .ds-hist-row, html.tablet .ds-hist-day, html.tablet .ds-ctl-head, html.tablet .ds-hist-more { font-size: 0.86rem; }
+html.tablet .dev-meta, html.tablet .quick-meta, html.tablet .ds-chip, html.tablet .ds-title small, html.tablet .ds-ctl-head, html.tablet .ds-cost { font-size: 0.86rem; }
 html.tablet .tag-text span { font-size: 0.82rem; }
 .ds-close { width: 44px; height: 44px; font-size: 1rem; }
 .scene.ran { border-color: rgba(191, 229, 154, 0.55); }
@@ -1906,8 +1916,8 @@ html.tablet .dev-meta, html.tablet .quick-meta { font-size: 0.9rem; }
 .chip-row[hidden] { display: none; }
 
 /* ---- telemóvel: correções da avaliação ---- */
-html.phone .dev-tile button:not(.ctl-toggle):not(.toggle) { min-height: 44px; }
-html.phone .ctl-toggle { height: 24px; min-height: 0; }
+html.phone .dev-tile button:not(.ctl-toggle) { min-height: 44px; }
+html.phone .ctl-toggle { min-height: 0; }
 html.phone .dev-name { overflow-wrap: anywhere; }
 html.phone .clock { display: none; }
 html.phone .seg { display: grid; grid-template-columns: repeat(4, 1fr); }
@@ -1934,5 +1944,14 @@ html.phone .scene.pending::after, html.phone .scene.failed::after, html.phone .s
 
 .w-home-grid > div[hidden] { display: none; }
 
-#offline-banner { position: fixed; left: 50%; top: calc(84px + env(safe-area-inset-top)); transform: translateX(-50%); z-index: 96; max-width: calc(100vw - 24px); width: max-content; padding: 10px 18px; border-radius: 99px; background: var(--amber); color: #2b2825; font-weight: 600; font-size: 0.95rem; text-align: center; pointer-events: none; }
-html.phone #offline-banner { top: calc(68px + env(safe-area-inset-top)); }
+#offline-banner, #st-banner { position: fixed; left: 50%; top: calc(84px + env(safe-area-inset-top)); transform: translateX(-50%); z-index: 96; max-width: calc(100vw - 24px); width: max-content; padding: 10px 18px; border-radius: 99px; background: var(--amber); color: #2b2825; font-weight: 600; font-size: 0.95rem; text-align: center; pointer-events: none; }
+html.phone #offline-banner, html.phone #st-banner { top: calc(68px + env(safe-area-inset-top)); }
+.sim-chip[hidden] { display: none; }
+
+/* comando enviado, à espera de resposta */
+.dev-tile.sending .dev-ic, .quick.sending .quick-ic { animation: sending 0.7s ease-in-out infinite alternate; }
+@keyframes sending { to { opacity: 0.35; } }
+
+.cost-est { border: 1px dashed rgba(255,255,255,0.28); }
+.cost-est em { font-style: normal; font-size: 0.72rem; text-transform: uppercase; border: 1px dashed currentColor; border-radius: 99px; padding: 1px 8px; margin-left: 8px; opacity: 0.8; }
+.cost-est td small { display: block; opacity: 0.6; font-size: 0.75rem; }

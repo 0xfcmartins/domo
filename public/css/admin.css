@@ -158,3 +158,7 @@ body.positioning main { padding: 0; overflow: hidden; display: flex; flex-direct
 body.positioning .pin-bar { flex: none; margin: 0; }
 body.positioning #v-position { flex: 1; min-height: 70vh; display: flex; flex-direction: column; }
 #position-frame { flex: 1; width: 100%; border: 0; }
+
+.tariff-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.tariff-form label { display: flex; flex-direction: column; gap: 4px; font-size: 0.8rem; }
+.tariff-form input { width: 130px; padding: 6px 8px; }

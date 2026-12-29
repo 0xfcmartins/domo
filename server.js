@@ -12,6 +12,8 @@ try {
   });
 } catch { /* sem .env */ }
 const { StSessionLog } = require('./lib/stsessions');
+const { StRenewer } = require('./lib/strenew');
+const { EnergyLog } = require('./lib/energylog');
 const { HomeAssistant, entityToDevice, deviceToService, suggestType, laundryFromPower } = require('./lib/ha');
 const { writeJsonAtomic, readJsonSafe } = require('./lib/atomic');
 const { backupConfig } = require('./lib/backup');
@@ -248,16 +250,26 @@ function refreshLinks() {
     d.readOnly = !(d.link === 'ha' || (stCtl && (d.type !== 'laundry' ? !READONLY_TYPES.includes(d.type) : laundryCtl)));
   });
 }
+var stRenewer = null;
 function broadcastState() {
   refreshLinks();
+  store.cost = energyLog.summary(store.devices);
   store.ha = ha.getStatus();                    // só o estado da ligação (o token nunca vai para aqui)
-  store.st = stweb.getStatus();                 // idem: os cookies da SmartThings nunca saem do servidor
+  store.st = { ...stweb.getStatus(), renew: stRenewer?.status ?? null };   // idem: os cookies da SmartThings nunca saem do servidor
   const payload = `data: ${JSON.stringify(store)}\n\n`;
   for (const res of sseClients) {
     if (res.writableLength > 1e6) { sseClients.delete(res); res.destroy(); continue; }   // cliente parado: não acumula memória
     res.write(payload);
   }
 }
+
+// consumo medido e custos: amostra por minuto; o histórico diz quando há gente em casa, fica fora do git
+let estimates = [];                             // consumos estimados à mão (config/energy-estimates.json, fora do git)
+try { estimates = JSON.parse(fs.readFileSync(path.join(CONFIG_DIR, 'energy-estimates.json'), 'utf8')).items; }
+catch (err) { if (err.code !== 'ENOENT') console.warn('[Energia] estimativas ilegíveis:', err.message); }
+const energyLog = new EnergyLog({ file: path.join(CONFIG_DIR, 'energy-history.json'), estimates: Array.isArray(estimates) ? estimates : [], log: console.warn });
+setInterval(() => { energyLog.tick(store.devices); energyLog.save(); broadcastSoon(); }, 60000).unref();
+store.cost = energyLog.summary(store.devices);
 
 // Home Assistant: liga ao arrancar (se HA_URL/HA_TOKEN estiverem definidos) e mantém os estados
 const ha = new HomeAssistant({ url: process.env.HA_URL, token: process.env.HA_TOKEN });
@@ -383,6 +395,11 @@ async function pushStToHa(force = false) {
 stweb.on('connected', () => { logEvent('st', `SmartThings web ligada (${stweb.devices.size} aparelhos)`); broadcastSoon(); pushStToHa(true); });
 stweb.on('disconnected', err => { logEvent('st', `SmartThings web: ${err.message}`); broadcastSoon(); });
 new StSessionLog({ stweb, logPath: path.join(CONFIG_DIR, 'st-sessions.log'), statePath: path.join(CONFIG_DIR, 'st-sessions.state.json') }).start();
+// opcional (ST_AUTO_LOGIN=1): volta a entrar na SmartThings quando a sessão expira
+if (process.env.ST_AUTO_LOGIN === '1') {
+  stRenewer = new StRenewer({ stweb, script: path.join(__dirname, 'scripts', 'st-renew.js'), statePath: path.join(CONFIG_DIR, 'st-renew.state.json'), log: m => { console.log(`[ST] ${m}`); logEvent('st', m); }, onChange: () => broadcastSoon() });
+  stRenewer.start();
+}
 stweb.start();
 
 async function dispatchHardwareCommand(id, dev) {
@@ -785,6 +802,7 @@ async function handleAdmin(req, res, url) {
       const used = new Map(Object.entries(local.map).map(([k, m]) => [m.entity, k]));
       return json(res, 200, { entities: ha.entities().map(e => ({ ...e, suggestedType: suggestType(e), usedBy: used.get(e.entity_id) || null })) });
     }
+    if (route === 'tariff') return json(res, 200, { tariffs: energyLog.tariffs });
     if (route === 'log') return json(res, 200, { log: eventLog.slice(-100).reverse() });
     if (route === 'st') {
       const links = stLinks();
@@ -797,6 +815,11 @@ async function handleAdmin(req, res, url) {
   const body = await readJsonBody(req);
   if (route === 'revoke') { const okR = auth.revoke(String(body.id)); logEvent('admin', `ecrã revogado: ${body.id}`); return json(res, okR ? 200 : 404, { ok: okR, devices: auth.list() }); }
   if (route === 'secure') { const okS = auth.setSecure(String(body.id), !!body.secure); logEvent('admin', `ecrã ${body.id}: abrir portas ${body.secure ? 'permitido' : 'recusado'}`); return json(res, okS ? 200 : 404, { ok: okS, devices: auth.list() }); }
+  if (route === 'tariff') {                      // tarifa da eletricidade, com data de início
+    const okT = energyLog.setTariff(body);
+    if (okT) { logEvent('admin', `tarifa a partir de ${body.from}`); broadcastState(); }
+    return json(res, okT ? 200 : 400, okT ? { ok: true, tariffs: energyLog.tariffs } : { error: 'Valores inválidos' });
+  }
   const key = String(body.key || '');
   const ok = () => {
     try { saveLocal(); } catch (err) { return json(res, 500, { error: `não foi possível guardar: ${err.message}` }); }

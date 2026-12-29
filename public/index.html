@@ -12,6 +12,14 @@
   <link rel="apple-touch-icon" href="/icons/domo-192.png" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 12.5 11.3 5.2a1 1 0 0 1 1.4 0L20 12.5V19a1.5 1.5 0 0 1-1.5 1.5H14v-6l-2-2-2 2v6H5.5A1.5 1.5 0 0 1 4 19z' fill='%23bfe59a'/%3E%3C/svg%3E" />
   <link rel="preload" href="./vendor/fonts/outfit-latin.woff2" as="font" type="font/woff2" crossorigin />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/build/three.module.js",
+        "three/addons/": "./vendor/three/examples/jsm/"
+      }
+    }
+  </script>
   <link rel="modulepreload" href="./vendor/three/build/three.core.js" />
   <link rel="modulepreload" href="./vendor/three/build/three.module.js" />
   <link rel="stylesheet" href="./css/domus.css" />
@@ -123,7 +131,7 @@
 
     <button class="glass pill eco-pill" id="energy-open" title="Abrir energia">
       <span class="pill-ic"><svg><use href="#i-bolt"/></svg></span>
-      <span>Solar <strong id="solar-kw">—</strong> · Casa <strong id="load-w">—</strong><span id="car-seg" hidden> · Carro <strong id="car-kw"></strong></span></span>
+      <span><span id="solar-seg" hidden>Solar <strong id="solar-kw">—</strong> · </span>Casa <strong id="load-w">—</strong><span id="cost-seg" hidden> · hoje <strong id="cost-today"></strong></span><span id="car-seg" hidden> · Carro <strong id="car-kw"></strong></span></span>
     </button>
 
     <div class="topbar-right">
@@ -323,21 +331,21 @@
     </div>
   </section>
 
-  <!-- Energia (dados simulados até haver inversor/contador) -->
+  <!-- Energia: custos medidos; o fluxo solar só com ?sim=1 até haver inversor -->
   <section id="energy-view" class="energy-view" hidden>
     <header class="ev-head">
       <div class="ev-title">
         <span class="round-ic dark"><svg><use href="#i-bolt"/></svg></span>
         <div>
           <h2>Energia</h2>
-          <span class="muted" id="ev-sub">Casa E · 6,55 kWp</span>
+          <span class="muted" id="ev-sub">Casa E</span>
         </div>
         <span class="chip sim-chip" id="ev-sim-chip" hidden><svg><use href="#i-auto"/></svg>Dados simulados · sem inversor nem contador</span>
       </div>
       <button class="icon-btn light" id="energy-close" aria-label="Fechar">✕</button>
     </header>
 
-    <p class="ev-empty glass card">Sem dados de energia. Liga o inversor Fox-ESS (Modbus) e um contador ao Home Assistant. Para ver a simulação, abre com <code>?sim=1</code>.</p>
+    <div class="ev-real" id="ev-real"></div>
     <div class="ev-grid">
       <article class="glass card ev-flow">
         <div class="ev-card-head"><span>Agora</span><span class="muted" id="ev-now-time"></span></div>
@@ -376,14 +384,6 @@
     </div>
   </section>
 
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "./vendor/three/build/three.module.js",
-        "three/addons/": "./vendor/three/examples/jsm/"
-      }
-    }
-  </script>
   <script type="module" src="./js/app.js"></script>
 </body>
 </html>

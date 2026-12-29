@@ -72,7 +72,20 @@
 
     <!-- ENERGIA -->
     <section id="v-energy" class="view" hidden>
-      <header><h1>Energia</h1><p>Medições reais dos aparelhos ligados. O histórico chega com o inversor Fox-ESS e um contador no Home Assistant (<code>?sim=1</code> mostra a simulação de 6,55 kWp).</p></header>
+      <header><h1>Energia</h1><p>Os custos do que é medido estão no tablet, na pastilha do topo. Aqui ajusta-se a tarifa (<code>?sim=1</code> mostra a simulação de 6,55 kWp).</p></header>
+      <div class="card" id="tariff-card"><h2>Tarifa bi-horária (preços sem IVA)</h2>
+        <form id="tariff-form" class="tariff-form">
+          <label>Vazio €/kWh<input name="vazio" type="number" step="0.0001" min="0" required></label>
+          <label>Fora de vazio €/kWh<input name="fora" type="number" step="0.0001" min="0" required></label>
+          <label>Potência €/dia<input name="fixedDay" type="number" step="0.0001" min="0" required></label>
+          <label>IVA %<input name="vat" type="number" step="1" min="0" max="40" required></label>
+          <label>Vazio das (h)<input name="vazioStart" type="number" step="0.5" min="0" max="23.5" required></label>
+          <label>às (h)<input name="vazioEnd" type="number" step="0.5" min="0" max="23.5" required></label>
+          <label>Em vigor desde<input name="from" type="date" required></label>
+          <button type="submit">Guardar tarifa</button>
+        </form>
+        <p class="muted small" id="tariff-now"></p>
+      </div>
       <div class="kpis" id="en-kpis"></div>
       <div class="card"><h2>Hoje · solar e consumo (W)</h2><svg id="en-day" viewBox="0 0 960 240" class="chart"></svg>
         <div class="legend"><span class="l-solar">Solar</span><span class="l-load">Consumo</span><span class="l-ev">Carro</span><span class="now-l">agora</span></div></div>

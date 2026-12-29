@@ -284,8 +284,23 @@ $('#dev-table').addEventListener('click', e => {
 });
 
 // ---------------------------------------------------------------- energia (simulada)
+async function loadTariff() {
+  const { tariffs } = await api('/api/admin/tariff');
+  const t = tariffs.at(-1), f = $('#tariff-form');
+  for (const k of ['vazio', 'fora', 'fixedDay', 'vat', 'vazioStart', 'vazioEnd']) f.elements[k].value = t[k];
+  f.elements.from.value = new Date().toLocaleDateString('sv-SE');
+  $('#tariff-now').textContent = `Em vigor: desde ${t.from} (${tariffs.length} ${tariffs.length === 1 ? 'tarifa' : 'tarifas'} no histórico)`;
+}
+$('#tariff-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target.elements, body = { from: f.from.value };
+  for (const k of ['vazio', 'fora', 'fixedDay', 'vat', 'vazioStart', 'vazioEnd']) body[k] = Number(f[k].value);
+  try { await api('/api/admin/tariff', body); await loadTariff(); $('#tariff-now').textContent += ' · guardada'; }
+  catch (err) { $('#tariff-now').textContent = `Não guardou: ${err.message}`; }
+});
 function renderEnergy() {
-  document.querySelectorAll('#v-energy .card, #v-energy .grid2').forEach(el => { el.hidden = !SIM; });
+  document.querySelectorAll('#v-energy .card:not(#tariff-card), #v-energy .grid2').forEach(el => { el.hidden = !SIM; });
+  loadTariff().catch(err => { $('#tariff-now').textContent = err.message; });
   if (!SIM) {
     const n = energyNow();
     $('#en-kpis').innerHTML = `
