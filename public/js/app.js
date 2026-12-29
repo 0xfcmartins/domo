@@ -455,9 +455,10 @@ async function syncBackend() {
     const remote = await res.json();
     state = remote;
     setOnline(true);
-    applyRemoteSettings(state.settings);
-    onlyFromSmartThings(state);
+    onlyFromSmartThings(state);                   // antes das definições, que redesenham os cartões
     holdPending(state);
+    applyRemoteSettings(state.settings);
+    onlyFromSmartThings(state);                   // outra vez: o stOnly pode ter mudado
     reapplyEnergySim();
     updateAll();
 
@@ -488,9 +489,10 @@ function openEvents() {
     const prev = state;
     state = JSON.parse(msg.data);
     laundryNotices(prev, state);
-    applyRemoteSettings(state.settings);
-    onlyFromSmartThings(state);
+    onlyFromSmartThings(state);                   // antes das definições, que redesenham os cartões
     holdPending(state);
+    applyRemoteSettings(state.settings);
+    onlyFromSmartThings(state);                   // outra vez: o stOnly pode ter mudado
     reapplyEnergySim();
     updateAll();
   };
@@ -508,9 +510,10 @@ const APPLIANCE_TYPES = new Set(['ac', 'tv', 'vacuum', 'laundry', 'charger', 'he
 var hiddenAppliances = new Set();                 // aparelhos sem ligação: também saem do modelo 3D
 function onlyFromSmartThings(st) {
   if (!st?.devices) return;
-  hiddenAppliances = new Set(Object.entries(st.devices).filter(([, d]) => d.planned && APPLIANCE_TYPES.has(d.type)).map(([k]) => k));
-  st.allDevices = st.devices;                       // todos (inclui planeados e escondidos): o modo posicionar usa-os
-  st.devices = Object.fromEntries(Object.entries(st.devices).filter(([, d]) => !d.planned && d.onTablet !== false && (!settings?.stOnly || d.link === 'smartthings')));
+  const all = st.allDevices ?? st.devices;          // pode ser chamada duas vezes sobre o mesmo estado
+  hiddenAppliances = new Set(Object.entries(all).filter(([, d]) => d.planned && APPLIANCE_TYPES.has(d.type)).map(([k]) => k));
+  st.allDevices = all;                              // todos (inclui planeados e escondidos): o modo posicionar usa-os
+  st.devices = Object.fromEntries(Object.entries(all).filter(([, d]) => !d.planned && d.onTablet !== false && (!settings?.stOnly || d.link === 'smartthings')));
 }
 
 // Máquina da roupa: fica na app SmartThings (onde está a IA); o dashboard mostra a fase (rotinas da app
@@ -3297,7 +3300,7 @@ function applyRemoteSettings(remote) {
   // o nosso pedido mais recente para a chave ainda não voltou: ignora valores intermédios até ele chegar
   const now = performance.now();
   pendingSettings.forEach((p, k) => { if (remote[k] === p.v || now - p.t > 8000) pendingSettings.delete(k); });
-  const changed = SHARED_KEYS.filter(k => !pendingSettings.has(k) && k in remote && remote[k] !== settings[k]);
+  const changed = SHARED_KEYS.filter(k => !pendingSettings.has(k) && k in remote && JSON.stringify(remote[k]) !== JSON.stringify(settings[k]));   // quickKeys é uma lista
   if (!changed.length) return;
   changed.forEach(k => { settings[k] = remote[k]; });
   cacheSettings();
