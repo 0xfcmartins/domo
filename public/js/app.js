@@ -2256,8 +2256,10 @@ function resetIdle() {
   const ms = qs.get('idle') ? IDLE_MS : typeof settings !== 'undefined' ? settings.idleMin * 60000 : IDLE_MS;
   if (ms > 0) idleTimer = setTimeout(enterAmbient, ms);
 }
-// a app quiosque acorda o ecrã e avisa: sai do modo ambiente, para o primeiro toque já agir
+// a app quiosque acorda o ecrã e avisa. Toque: sai do modo ambiente, para o toque seguinte já agir.
+// Aproximação: mostra o modo ambiente; só um toque passa para o modo de controlo
 window.addEventListener('domo-wake', () => { exitAmbient(); resetIdle(); });
+window.addEventListener('domo-ambient', () => { clearTimeout(idleTimer); enterAmbient(); });
 window.addEventListener('pointerdown', (e) => {
   if (e.isPrimary) { wakeTap = false; swallowClick = false; }
   if (ambient) {
