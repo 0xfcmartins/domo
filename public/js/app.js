@@ -9,6 +9,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildHouseScene } from './house-builder.js';
+import { buildSurroundings } from './surroundings.js';
 import { simulateDay, nowSnapshot, history, STEPS, TARIFF_BUY } from './energy.js';
 
 // Estado inicial vazio: tudo vem do servidor (/api/state + SSE). Sem servidor, o tablet mostra
@@ -125,21 +126,8 @@ sunLight.shadow.normalBias = 0.025;
 sunLight.shadow.radius = 3;
 scene.add(sunLight, sunLight.target);
 
-// Base da maquete (plinto) — dá chão e recebe sombras
-const plinth = new THREE.Mesh(
-  new THREE.BoxGeometry(11, 0.36, 26),
-  new THREE.MeshStandardMaterial({ color: 0xa69a8f, roughness: 0.95 })
-);
-plinth.position.set(0, -0.19, 2.6);
-plinth.receiveShadow = true;
-scene.add(plinth);
-const plinthEdge = new THREE.Mesh(
-  new THREE.BoxGeometry(11.04, 0.02, 26.04),
-  new THREE.MeshStandardMaterial({ color: 0xc7bcb1, roughness: 0.7 })
-);
-plinthEdge.position.set(0, -0.005, 2.6);
-plinthEdge.receiveShadow = true;
-scene.add(plinthEdge);
+// Terreno, rua e plantas à volta da casa (dá chão e recebe as sombras)
+const surroundings = buildSurroundings(scene, { anisotropy: Math.min(LOW ? 4 : 8, renderer.capabilities.getMaxAnisotropy()) });
 
 const {
   floorGroups,
@@ -2016,6 +2004,7 @@ function applyTimeOfDay(hour) {
   const smooth = (a, b, x) => THREE.MathUtils.smoothstep(x, a, b);
   const day = smooth(6.5, 9, hour) * (1 - smooth(18.5, 21, hour));   // 0 noite … 1 dia
   nightFactor = 1 - day;
+  surroundings.setNight(nightFactor);
   const golden = Math.max(0, 1 - Math.abs(hour - 19) / 2) * day;      // fim de tarde quente
   sunLight.intensity = 2.1 * day;
   sunLight.color.setHSL(0.09, 0.5 + 0.4 * golden, 0.93 - 0.12 * golden);
