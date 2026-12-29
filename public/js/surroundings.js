@@ -6,7 +6,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // área do terreno em coordenadas do mundo: a casa e o jardim ocupam x ±3,3 e z −6,8..12,6
 const X0 = -14, X1 = 14, Z0 = -19, Z1 = 24;
-const PX = 36;   // píxeis por metro
+const PX = 24;   // píxeis por metro
 
 // ruído determinístico, para o desenho ser igual em todos os arranques
 let seed = 7;
@@ -40,7 +40,7 @@ function groundTexture() {
 
   // relvado em tom seco, para não competir com o jardim da casa
   rect(X0, Z0, X1, Z1, '#a3a687');
-  speckle(X0, Z0, X1, Z1, 26000, ['#9a9e7f', '#aaad8f', '#959a79', '#b0b095'], 4);
+  speckle(X0, Z0, X1, Z1, 14000, ['#9a9e7f', '#aaad8f', '#959a79', '#b0b095'], 4);
 
   // rua: passeio, lancil, faixa e passeio do outro lado
   rect(X0, -8.9, X1, -6.9, '#c6bfb4');
@@ -69,6 +69,12 @@ function groundTexture() {
   g.shadowBlur = 1.3 * PX;
   g.fillStyle = '#8f8779';
   g.fillRect(x(-3.4), z(-6.8), 6.8 * PX, 19.4 * PX);
+  // sombra da casa para o lado oposto ao sol, pintada: calculá-la no terreno pesava em todo o ecrã
+  g.shadowBlur = 0.9 * PX;
+  g.fillStyle = 'rgba(60,52,40,0.28)';
+  g.beginPath();
+  [[-3.3, 6.7], [-3.3, -6.8], [1.0, -9.2], [1.0, -6.8], [-3.3, -6.8], [-6.2, -8.6], [-6.2, 4.6]].forEach(([px, pz], i) => (i ? g.lineTo(x(px), z(pz)) : g.moveTo(x(px), z(pz))));
+  g.fill();
   g.restore();
   TREES.forEach(([tx, tz, s]) => soft(tx - 0.35 * s, tz - 0.35 * s, 1.7 * s, 0.42));
   SHRUBS.forEach(([sx, sz]) => soft(sx, sz, 0.75, 0.35));
@@ -95,20 +101,19 @@ export function buildSurroundings(scene, { anisotropy = 4 } = {}) {
   map.anisotropy = anisotropy;
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(X1 - X0, Z1 - Z0),
-    new THREE.MeshStandardMaterial({ map, roughness: 0.95, transparent: true, depthWrite: false })
+    new THREE.MeshLambertMaterial({ map, transparent: true, depthWrite: false })
   );
   ground.rotation.x = -Math.PI / 2;
   ground.position.set((X0 + X1) / 2, -0.012, (Z0 + Z1) / 2);
-  ground.receiveShadow = true;
   ground.renderOrder = -1;                     // por baixo de todos os outros transparentes
   root.add(ground);
 
-  const lamp = new THREE.MeshStandardMaterial({ color: 0xf3ead8, emissive: 0xffc87a, emissiveIntensity: 0 });
+  const lamp = new THREE.MeshLambertMaterial({ color: 0xf3ead8, emissive: 0xffc87a, emissiveIntensity: 0 });
   const mats = {
-    trunk: new THREE.MeshStandardMaterial({ color: 0x7a5c43, roughness: 0.95 }),
-    leaf: new THREE.MeshStandardMaterial({ color: 0x6f8a55, roughness: 0.95, flatShading: true }),
-    leaf2: new THREE.MeshStandardMaterial({ color: 0x8aa066, roughness: 0.95, flatShading: true }),
-    pole: new THREE.MeshStandardMaterial({ color: 0x3a3c40, roughness: 0.6, metalness: 0.4 }),
+    trunk: new THREE.MeshLambertMaterial({ color: 0x7a5c43 }),
+    leaf: new THREE.MeshLambertMaterial({ color: 0x6f8a55, flatShading: true }),
+    leaf2: new THREE.MeshLambertMaterial({ color: 0x8aa066, flatShading: true }),
+    pole: new THREE.MeshLambertMaterial({ color: 0x3a3c40 }),
     lamp
   };
   const parts = Object.fromEntries(Object.keys(mats).map(k => [k, []]));

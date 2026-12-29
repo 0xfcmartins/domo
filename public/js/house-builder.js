@@ -890,7 +890,7 @@ export function buildHouseScene(scene, { anisotropy = 4 } = {}) {
   anchor('tv_suite', addBox(p3, 0.03, 0.72, 1.25, W / 2 - 0.14, 1.60, bedZ, matBlackGlass.clone()));   // TV 65"
   addBox(p3, 0.42, 0.30, 2.40, W / 2 - 0.21, 0.56, bedZ, matWhiteMatte);   // móvel suspenso
   addBox(p3, 0.44, 0.08, 2.44, W / 2 - 0.22, 0.75, bedZ, matWalnut);      // tampo nogueira
-  addLight(p3, 'led_painel_tv', W / 2 - 0.11, 1.60, bedZ, 0x9fd8ff, 0.02, 0.82, 1.35, 2.4);   // halo atrás da TV
+  addLight(p3, 'led_painel_tv', W / 2 - 0.135, 1.60, bedZ, 0x9fd8ff, 0.02, 0.82, 1.35, 2.4);   // halo atrás da TV
   // Roupeiro da suíte (1,80 × 0,55)
   addBox(p3, 1.80, 2.10, 0.55, 2.15, 1.10, 3.07, matWhiteMatte);
   for (let i = 0; i < 3; i++) addBox(p3, 0.02, 0.50, 0.02, 1.55 + i * 0.6, 1.10, 3.36, matGold);

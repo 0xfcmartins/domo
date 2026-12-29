@@ -1419,7 +1419,7 @@ function updateAll() {
     o.wantIntensity = on ? o.baseIntensity * (1 + 0.8 * nightFactor) : 0;
     // modo leve + vista "Casa": sem luzes pontuais (o brilho fica a cargo do emissivo + auréolas)
     o.light.visible = !(LOW && activeFloor === 'all');
-    o.mesh.material.emissiveIntensity = on ? 1.8 : 0.08;
+    o.mesh.material.emissiveIntensity = on ? (k === 'led_painel_tv' ? 1 : 1.8) : 0.08;
     o.wantGlow = on ? 0.35 + 0.5 * nightFactor : 0;
   });
   applyLightFade();
@@ -1670,6 +1670,12 @@ function applyPins() {
     m.position.set(p.x, p.y, p.z);
     o.pin = m;
   });
+  // a fita LED vai presa às costas da TV da suíte, mesmo que a TV tenha sido mudada no editor
+  const tv = all.tv_suite?.pin;
+  if (tv) {
+    const a = THREE.MathUtils.degToRad(tv.ry || 0);
+    moved = placePiece('led_painel_tv', { ...tv, x: tv.x + 0.02 * Math.cos(a), z: tv.z - 0.02 * Math.sin(a) }) || moved;
+  }
   if (moved) invalidateShadows();
   // etiqueta própria para cada aparelho que tem sítio no 3D (peça desenhada ou pino) e ainda não tem uma
   Object.entries(state.devices).forEach(([k, d]) => {
@@ -1944,8 +1950,8 @@ const glowTex = (() => {
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 })();
-Object.values(sceneObjects).forEach(o => {
-  if (!o.light) return;
+Object.entries(sceneObjects).forEach(([k, o]) => {
+  if (!o.light || k === 'led_painel_tv') return;     // fita atrás da TV: a auréola passava por cima da parede
   const sz = new THREE.Box3().setFromObject(o.mesh).getSize(new THREE.Vector3());
   const span = Math.max(sz.x, sz.y, sz.z);
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
